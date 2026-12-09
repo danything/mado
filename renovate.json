@@ -1,4 +1,41 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>5ym/repo-config"]
+  "extends": ["github>5ym/repo-config"],
+  "customManagers": [
+    {
+      "description": "web/web.targets の *Version (tsc・oxlint・oxfmt・xterm.js・addon-fit・Blades CSS)。ビルドと lint が npm か GitHub のリリースから取って integrity と照らす",
+      "customType": "regex",
+      "managerFilePatterns": ["/^web/web\\.targets$/"],
+      "matchStrings": [
+        "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)(?: packageName=(?<packageName>[^\\s]+))?(?: extractVersion=(?<extractVersion>[^\\s]+))? -->\\s*<\\w+Version>(?<currentValue>[^<]+)</\\w+Version>"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "web/web.targets のものは integrity と sha256 を Renovate が書き換えられず、ビルドか lint が落ちる (README の「版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない。tsc は 7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["typescript"],
+      "allowedVersions": ">=7",
+      "groupName": "typescript",
+      "groupSlug": "typescript",
+      "automerge": false
+    },
+    {
+      "description": "oxlint と oxfmt (同じ日に出る)。上と同じく sha256 を手で書き換える",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["oxlint", "oxfmt"],
+      "groupName": "oxc",
+      "groupSlug": "oxc",
+      "automerge": false
+    },
+    {
+      "description": "画面が読む xterm.js・addon-fit・Blades CSS。上と同じく integrity を手で書き換える",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["@xterm/xterm", "@xterm/addon-fit", "@sveti/blades"],
+      "groupName": "web vendor",
+      "groupSlug": "web-vendor",
+      "automerge": false
+    }
+  ]
 }

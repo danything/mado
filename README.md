@@ -36,7 +36,7 @@ mado はログインの確認と、ブラウザと RDP サーバーの間の中�
 | ディレクトリ     | 内容                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server/`        | .NET 11 の Native AOT。Kestrel(`CreateSlimBuilder`)を `UseWindowsService` でサービスにしている。ASP.NET Core の OIDC は AOT で使えないので、OIDC・ACME・DER・RDCleanPath は自前で書いた。WebTransport(HTTP/3、QPACK)も自前で、msquic を直接呼ぶ(`server/Quic/`)。外部パッケージは `Microsoft.Extensions.Hosting.WindowsServices` と msquic(`Microsoft.Native.Quic.MsQuic.Schannel`)だけ                         |
-| `web/`           | 画面。TypeScript と [Blades CSS](https://blades.dev/)。見た目と言葉の決まりは [docs/design.md](docs/design.md)。RDP クライアントは `web/rdp/`(詳しくは [docs/rdp-client.md](docs/rdp-client.md))、AMT は `web/amt/`(SOL の端末は xterm.js。[docs/amt.md](docs/amt.md))、Talos のダッシュボードは `web/talos/`(端末は SOL と同じ `web/term.ts`。[docs/talos.md](docs/talos.md))。bun でビルドして exe に埋め込む |
+| `web/`           | 画面。TypeScript と [Blades CSS](https://blades.dev/)。見た目と言葉の決まりは [docs/design.md](docs/design.md)。RDP クライアントは `web/rdp/`(詳しくは [docs/rdp-client.md](docs/rdp-client.md))、AMT は `web/amt/`(SOL の端末は xterm.js。[docs/amt.md](docs/amt.md))、Talos のダッシュボードは `web/talos/`(端末は SOL と同じ `web/term.ts`。[docs/talos.md](docs/talos.md))。TypeScript 7 の tsc でファイルごとに書き出して exe に埋め込む(`web/web.targets`) |
 | `tray/`          | タスクトレイ(`mado-tray.exe`、Native AOT)。WinForms は AOT で使えないので `Shell_NotifyIcon` を直接呼ぶ。サインイン時に起動する                                                                                                                                                                                                                                                                                 |
 | `installer/`     | MSI(WiX v5)。サービスの登録、`msquic.dll`、トレイの自動起動、ファイアウォール(TCP 80 / 443、UDP 443)、`C:\ProgramData\mado` の権限                                                                                                                                                                                                                                                                              |
 | `tools/wt-e2e/`  | WebTransport の試験。Linux のコンテナで mado と xrdp を動かし、headless の Chromium でつなぐ                                                                                                                                                                                                                                                                                                                    |
@@ -128,20 +128,56 @@ IdP には戻り先として `https://<host>/callback` を登録する。Entra I
 
 ## 開発
 
+要るのは .NET だけ(bun も Node も使わない)。
+
 ```sh
-bun install
-bun run build:web                          # 画面を dist/web にビルド(server が埋め込むので先に)
-dotnet run --project tests/Mado.Tests.csproj   # テスト(TUnit)
+dotnet run --project tests/Mado.Tests.csproj   # テスト(TUnit)。server のビルドで画面も書き出す(型が合わなければ落ちる)
+dotnet run --project tests/web/Mado.Web.Tests.csproj   # 画面の試験(web/**/*.test.ts)を Chromium で
 dotnet run --project server/Mado.csproj -- --config mado.dev.json   # "tls": "off" なら http で試せる
 dotnet run tray/make-icon.cs tray/mado.ico   # アイコンを作り直す
-bun run lint                               # oxlint と書式 (bun fmt --check)。直すのは bun run format
-bun run check                              # tsc、テスト(bun test web)
+dotnet msbuild server/Mado.csproj -t:Lint     # oxlint と oxfmt --check。直すのは -t:Format
 ```
+
+- 画面は server のビルドのときに TypeScript 7 の tsc で型を確かめ、ファイルごとの ES モジュールに書き出して exe に埋め込む(束ねない。`web/web.targets` の `CompileWeb`)。
+  入口は `web/app.ts` と `web/rdp/rfx.worker.ts` で、そこから import をたどれるものだけが入る(`web/tsconfig.build.json`)。import は `./x.ts` と書き、tsc が `./x.js` に直す。
+  xterm.js は `index.html` の import map で `vendor/` を指す。名前に内容のハッシュが入らないので、`server/WebAssets.cs` は ETag で毎回確かめさせ(`no-cache`)、ビルドで縮めた Brotli と gzip を返す
+- 画面の試験は `web/testing.ts`(`bun:test` と同じ形の小さな枠)で書き、`tests/web` が試験ごと書き出して Playwright の Chromium で開く。試験 1 つが TUnit の試験 1 つになる。
+  初めて動かす前に Chromium を入れる: `pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install chromium`(Linux で足りないライブラリも入れるなら `install --with-deps chromium`)。
+  入れずに試すなら `MADO_BROWSER_CHANNEL=msedge` で入っている Edge を使う
+- 書き方は oxfmt(Prettier と同じ形、80 桁。`.oxfmtrc.json`)、lint は oxlint(`.oxlintrc.json`)
 
 リリースは `v1.2.3` の形のタグを push すると自動で行う(`git tag v1.2.3 && git push origin v1.2.3`)。版の数字はタグから取るので、csproj は書き換えない。main に入っているコミットに打ったタグだけを出す(`release.yml`)。
 
-bun や .NET が手元に無ければ、`oven/bun` と `mcr.microsoft.com/dotnet/sdk:11.0` のコンテナで同じことができる。
+.NET が手元に無ければ、`mcr.microsoft.com/dotnet/sdk:11.0` のコンテナで同じことができる。
 exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-latest`)で作る。
+
+### 外から取るもの
+
+ビルドと lint は、使う道具と画面が読むものをそのときに 1 回だけ取り、`web/web.targets` に書いた値と合うのを確かめてから使う(合わなければ展開する前に止まる)。
+取ったものはリポジトリの直下の `obj/vendor/` に置き、確かめた印があれば 2 回目からは通信しない。
+
+| もの                          | 取る先                                             | 確かめる値                     | 使うところ                                     |
+| ----------------------------- | -------------------------------------------------- | ------------------------------ | ---------------------------------------------- |
+| TypeScript 7 の tsc           | npm の `@typescript/typescript-<OS>-<CPU>`         | `dist.integrity`(sha512)       | 型の確かめと書き出し(Go の 1 つの実行ファイル) |
+| xterm.js・addon-fit           | npm の `@xterm/xterm`・`@xterm/addon-fit`          | `dist.integrity`(sha512)       | SOL と Talos の端末(`vendor/`)               |
+| Blades CSS                    | npm の `@sveti/blades`                             | `dist.integrity`(sha512)       | 画面の土台の CSS(`vendor/blades.min.css`)    |
+| oxlint・oxfmt                 | GitHub の `oxc-project/oxc` のリリース             | リリースの `digest`(sha256)    | lint と整形(npm のものは Node が要るので)    |
+
+#### 版上げ
+
+版は Renovate が上げるが、integrity と sha256 は書き換えられないので、版上げの PR はビルドか lint で落ちる(どれも別の PR になり、自動ではマージしない)。
+新しい版の値を `web/web.targets` に入れて、PR の枝に push する。CI のエラーに出る「取れたもの」が linux-x64 の値と同じなのも確かめる。
+
+```shell
+curl -s https://registry.npmjs.org/@xterm/xterm/<版> | grep -o '"integrity":"[^"]*"'   # addon-fit・Blades も同じ
+for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
+  echo "$p $(curl -s https://registry.npmjs.org/@typescript/typescript-$p/<版> | grep -o '"integrity":"[^"]*"')"
+done
+gh release view oxlint_v<版> -R oxc-project/oxc --json assets -q '.assets[] | "\(.name) \(.digest)"'   # oxfmt は oxfmt_v<版>
+```
+
+- 使うのは x86_64 と aarch64 の `unknown-linux-gnu`・`pc-windows-msvc`・`apple-darwin`
+- oxlint と oxfmt の `$schema`(`.oxlintrc.json`・`.oxfmtrc.json`)は main を指すので書き換えない。新しい規則に引っかかったものを直す
 
 ## ライセンス
 

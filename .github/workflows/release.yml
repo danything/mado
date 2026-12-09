@@ -38,25 +38,20 @@ jobs:
           "version=$($tag.TrimStart('v'))" >> $env:GITHUB_OUTPUT
           "release=true" >> $env:GITHUB_OUTPUT
       - if: steps.version.outputs.release == 'true'
-        uses: oven-sh/setup-bun@v2
-      - if: steps.version.outputs.release == 'true'
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.100
+      # obj/vendor(tsc・xterm.js・Blades CSS)はキャッシュせず、毎回取って integrity を確かめる(署名して配るものに入るので)
       - if: steps.version.outputs.release == 'true'
         uses: actions/cache@v6
         with:
           path: |
-            ~/.bun/install/cache
             ~/.nuget/packages
             ~/.dotnet/tools
             ~/.wix
-          key: release-${{ runner.os }}-${{ hashFiles('bun.lock', '**/*.csproj') }}-wix5.0.2
+          key: release-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}-wix5.0.2
           restore-keys: release-${{ runner.os }}-
-      - if: steps.version.outputs.release == 'true'
-        run: bun i --frozen-lockfile
-      - if: steps.version.outputs.release == 'true'
-        run: bun run build:web
+      # server のビルドで画面も tsc で書き出して埋め込む
       - if: steps.version.outputs.release == 'true'
         run: dotnet run --project tests/Mado.Tests.csproj
       - if: steps.version.outputs.release == 'true'
