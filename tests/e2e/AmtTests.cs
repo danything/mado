@@ -118,11 +118,11 @@ public class AmtTests
             $"IDE-R の読み出しに答えた ({stats}、{r.GetProperty("ider").GetProperty("reason")})");
         checks.Check(r.GetProperty("boot").TryGetProperty("result", out var br) && br.GetInt32() == 0, $"IDE-R から起動の設定と電源の操作 ({S("boot")})");
         // 8. Talos のダッシュボード: /ws/talos は talos の先のトークンだけを受ける。
-        // Linux の mado は ConPTY が無いので、talosctl を動かすところで「not supported」で閉じる(そこまで通れば中継の入口は通った)
-        checks.Check(S("dashTalos") == "not supported", $"Talos の先のトークンで talosctl を動かしにいく ({S("dashTalos")})");
+        // 偽の talosctl(tools/amt-e2e/run.sh)を pty で動かし、引数を書いて終わるので「exited 0」で閉じる
+        checks.Check(S("dashTalos") == "exited 0", $"Talos の先のトークンで talosctl を pty で動かす ({S("dashTalos")})");
         checks.Check(S("dashAmt") == "token rejected", $"AMT の先のトークンではダッシュボードを動かさない ({S("dashAmt")})");
 
-        // 9. Talos の電源の操作: Origin・ログイン・先の種類・操作の名前を確かめる。Linux の mado は talosctl を動かせず「not supported」
+        // 9. Talos の電源の操作: Origin・ログイン・先の種類・操作の名前を確かめる。偽の talosctl は 0 で終わるので受け付けられる
         Task<HttpResponseMessage> Power(string name, string action, string? c, string? o) =>
             http.SendAsync(Request(HttpMethod.Post, $"/api/talos/{Uri.EscapeDataString(name)}/{action}", c, o));
         checks.Check((int)(await Power("z440-talos", "reboot", cookie, "https://evil.example")).StatusCode == 403, "Talos の電源: Origin が違えば 403");
@@ -132,7 +132,7 @@ public class AmtTests
         var shutdown = await Power("z440-talos", "shutdown", cookie, Origin);
         var sbody = await shutdown.Content.ReadAsStringAsync();
         var sj = JsonDocument.Parse(sbody).RootElement;
-        checks.Check((int)shutdown.StatusCode == 200 && !sj.GetProperty("ok").GetBoolean() && sj.TryGetProperty("reason", out var reason) && reason.GetString() == "not supported",
+        checks.Check((int)shutdown.StatusCode == 200 && sj.GetProperty("ok").GetBoolean(),
             $"Talos の電源: talos の先なら talosctl を動かしにいく ({(int)shutdown.StatusCode} {sbody})");
 
         checks.ThrowIfFailed();
@@ -587,8 +587,8 @@ public class AmtTests
         await WaitSave(page, new { @checked = true, forget = true, password = Password });
 
         // Talos のダッシュボード: 一覧で選ぶとユーザー名とパスワードの欄が隠れ、ボタンは「開く」。
-        // 押すとすぐ画面いっぱいの端末になり、/ws/talos につなぐ。Linux の mado は ConPTY が無いので、
-        // talosctl を動かすところで閉じ、その理由と「もう一度開く」が出る
+        // 押すとすぐ画面いっぱいの端末になり、/ws/talos につなぐ。偽の talosctl(tools/amt-e2e/run.sh)は引数を書いてすぐ終わるので、
+        // その出力と終わった理由、「もう一度開く」が出る
         var talosSockets = 0;
         page.WebSocket += (_, ws) =>
         {
@@ -605,7 +605,7 @@ public class AmtTests
         await page.ClickAsync("button[type=submit]");
         await page.WaitForSelectorAsync("#talos:not([hidden])", new() { Timeout = 10000 });
         if (!await page.IsHiddenAsync("#home")) Fail("ダッシュボードを開いても一覧が残っている");
-        await page.WaitForFunctionAsync("() => document.querySelector(\"#talos-term .xterm-rows\")?.textContent?.includes(\"Windows\")", null, new() { Timeout = 10000 });
+        await page.WaitForFunctionAsync("() => document.querySelector(\"#talos-term .xterm-rows\")?.textContent?.includes(\"ダッシュボードを終了しました\")", null, new() { Timeout = 10000 });
         if (talosSockets != 1) Fail($"/ws/talos につないだ数が {talosSockets}");
         await page.WaitForSelectorAsync("#talos-reopen:not([hidden])");
         // 終わった直後(0.5 秒)は押せず、そのあと「もう一度開く」に焦点を置く(Enter で開き直せる)
@@ -647,12 +647,12 @@ public class AmtTests
         await page.WaitForTimeoutAsync(3300);
         if (powerPosts.Count > 0) Fail("Talos: 1 回目で頼んだ");
         if (await page.TextContentAsync(rebootButton) != "再起動") Fail("Talos: 3 秒たってもボタンの文が戻らない");
-        // キーボードで 2 回押すと頼む。Linux の mado は talosctl を動かせないので、失敗の理由がバーに出る
+        // キーボードで 2 回押すと頼む。偽の talosctl は 0 で終わるので、受け付けたとバーに出る
         await page.FocusAsync(rebootButton);
         await page.Keyboard.PressAsync("Enter");
         await page.WaitForTimeoutAsync(500);
         await page.Keyboard.PressAsync("Enter");
-        await page.WaitForFunctionAsync("() => document.querySelector(\"#talos-status\")?.textContent?.startsWith(\"再起動できませんでした\")", null, new() { Timeout = 10000 });
+        await page.WaitForFunctionAsync("() => document.querySelector(\"#talos-status\")?.textContent?.startsWith(\"再起動を受け付けました\")", null, new() { Timeout = 10000 });
         if (string.Join(",", powerPosts) != "/api/talos/z440-talos/reboot") Fail($"Talos: 頼んだもの {string.Join(",", powerPosts)}");
         Console.WriteLine($"Talos の電源: {await page.TextContentAsync("#talos-status")}");
         await page.ScreenshotAsync(new() { Path = E2E.Out("talos-power.png") });

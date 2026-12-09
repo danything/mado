@@ -1,4 +1,4 @@
-// Talos のダッシュボード(talosctl dashboard)。mado が talosctl を擬似端末(ConPTY)で動かし、その入出力を /ws/talos で中継する。
+// Talos のダッシュボード(talosctl dashboard)。mado が talosctl を擬似端末(Windows は ConPTY、Linux は pty)で動かし、その入出力を /ws/talos で中継する。
 // 画面は SOL と同じ見た目の端末(xterm.js。talos/view.ts)に出す。最初のテキストのメッセージで使い捨てのトークンと端末の大きさを送り、
 // あとはバイナリがキー入力と画面、テキストの {"cols","rows"} が大きさの変更。動かすコマンドは mado.json だけで決まる。
 
@@ -30,12 +30,12 @@ export function expiryNote(
   const days = Math.floor((until - now.getTime()) / 86_400_000);
   if (until <= now.getTime())
     return {
-      text: "Talos の証明書の期限が切れています。gitops の mado/setup.ps1 を流し直してください",
+      text: "Talos の証明書の期限が切れています。talosconfig を作り直してください",
       kind: "error",
     };
   if (days < EXPIRY_WARN_DAYS)
     return {
-      text: `Talos の証明書はあと ${days} 日で切れます。gitops の mado/setup.ps1 を流し直してください`,
+      text: `Talos の証明書はあと ${days} 日で切れます。talosconfig を作り直してください`,
       kind: "warn",
     };
   return undefined;
@@ -52,15 +52,15 @@ export function explainDashboardError(reason: string): string {
     case "token rejected":
       return "この先ではダッシュボードを使えません。mado.json の先の type が talos か確かめてください";
     case "talosctl not found":
-      return "talosctl.exe が見つかりません。mado.json の talos の先の talosctl に場所を書くか、PATH に置いてください";
+      return "talosctl が見つかりません。mado.json の talos の先の talosctl に場所を書くか、PATH に置いてください";
     case "talosconfig unreadable":
-      return "talosconfig を開けません。gitops の mado/setup.ps1 を流し直してください";
+      return "talosconfig を開けません。mado.json の talos の先の talosconfig の場所を確かめてください";
     case "busy":
       return "開いているダッシュボードが多すぎます。ほかを閉じてから開いてください";
     case "not supported":
-      return "この mado は Windows で動いていないため、ダッシュボードを使えません";
+      return "この mado は Windows でも Linux でもないため、ダッシュボードを使えません";
     case "start failed":
-      return "talosctl を起動できませんでした。mado.log を確かめてください";
+      return "talosctl を起動できませんでした。mado のログを確かめてください";
     case "":
     case "closed":
       return "ダッシュボードを終了しました";
@@ -110,12 +110,13 @@ export function explainPowerResult(
   let why: string;
   if (/PermissionDenied|not authorized/i.test(detail))
     why =
-      "鍵に権限がありません(os:operator が要ります)。gitops の mado/setup.ps1 を流し直してください";
+      "鍵に権限がありません(os:operator が要ります)。talosconfig を作り直してください";
   else if (r.reason === "busy")
     why = "ほかの電源の操作が動いています。終わってから押してください";
   else if (r.reason === "timeout") why = "talosctl が 60 秒たっても返りません";
   else if (r.reason === "not supported")
-    why = "この mado は Windows で動いていないため、talosctl を動かせません";
+    why =
+      "この mado は Windows でも Linux でもないため、talosctl を動かせません";
   else if (r.reason && /^exited -?\d+$/.test(r.reason))
     why = detail || `talosctl が終了しました(${r.reason})`;
   else why = explainDashboardError(r.reason ?? "");

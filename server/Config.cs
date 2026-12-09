@@ -74,7 +74,7 @@ internal sealed record Config(
         if (string.IsNullOrEmpty(secret) && !string.IsNullOrEmpty(o.ClientSecretFile))
             secret = System.IO.File.ReadLines(Path.GetFullPath(o.ClientSecretFile, dir)).FirstOrDefault();
         var tls = raw.Tls ?? "acme";
-        if (tls is not ("acme" or "off")) throw new ConfigException($"{file}: tls は acme か off");
+        if (tls is not ("acme" or "proxy" or "off")) throw new ConfigException($"{file}: tls は acme・proxy・off のどれか");
 
         var warnings = new List<string>();
         var config = new Config(
@@ -202,7 +202,7 @@ internal sealed record Config(
     /// </summary>
     static TalosOptions ReadTalos(string? talosconfig, string? node, List<string>? endpointList, string? talosctl, string at, string dir)
     {
-        if (string.IsNullOrEmpty(talosconfig)) throw new ConfigException($"{at}.talosconfig が要る(DPAPI で保護した talosconfig の場所)");
+        if (string.IsNullOrEmpty(talosconfig)) throw new ConfigException($"{at}.talosconfig が要る(talosconfig の場所。Windows では DPAPI で保護したもの)");
         if (string.IsNullOrEmpty(node)) throw new ConfigException($"{at}.node が要る");
         if (!TalosOptions.IsHost(node)) throw new ConfigException($"{at}.node はアドレスかホスト名 ({node})");
         List<string> endpoints = endpointList is null ? [node] : [.. endpointList];
@@ -231,10 +231,17 @@ internal sealed record Config(
     /// <summary>名前で Talos のダッシュボードの先を探す。ほかの種類や無い名前は null</summary>
     public Target? Talos(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind == TargetKind.Talos);
 
-    /// <summary>外から見た URL の起点。普段は https で、tls が off なら http とポート</summary>
-    public string Origin => Tls == "off"
-        ? $"http://{Host}{(Listen.Http == 80 ? "" : $":{Listen.Http}")}"
-        : $"https://{Host}{(Listen.Https == 443 ? "" : $":{Listen.Https}")}";
+    /// <summary>
+    /// 外から見た URL の起点。普段は https で、tls が off なら http とポート。
+    /// proxy(前に置いたリバースプロキシが https を受ける)は https://host で、待ち受けの port は入れない。
+    /// 起点は設定だけで決まり、X-Forwarded-Host などの要求のヘッダーは見ない(OIDC の戻り先と Origin の確かめを、来た要求に左右させない)
+    /// </summary>
+    public string Origin => Tls switch
+    {
+        "off" => $"http://{Host}{(Listen.Http == 80 ? "" : $":{Listen.Http}")}",
+        "proxy" => $"https://{Host}",
+        _ => $"https://{Host}{(Listen.Https == 443 ? "" : $":{Listen.Https}")}",
+    };
 
     /// <summary>
     /// http で来た要求を送り直す先。origin に要求のパスとクエリ(エンコードしたもの)を付ける。
@@ -289,13 +296,13 @@ internal sealed record Config(
         public string? CertSha256 { get; set; }
         /// <summary>v0.13 の形(AMT の先の中の Talos のダッシュボード)。読むときに talos の先にする</summary>
         public RawTalos? Talos { get; set; }
-        /// <summary>talos だけ。DPAPI で保護した talosconfig。相対なら設定ファイルの場所から</summary>
+        /// <summary>talos だけ。talosconfig(Windows では DPAPI で保護したもの、ほかは平文)。相対なら設定ファイルの場所から</summary>
         public string? Talosconfig { get; set; }
         /// <summary>talos だけ</summary>
         public string? Node { get; set; }
         /// <summary>talos だけ。既定は node</summary>
         public List<string>? Endpoints { get; set; }
-        /// <summary>talos だけ。talosctl.exe の場所。無ければ PATH から探す</summary>
+        /// <summary>talos だけ。talosctl の場所。無ければ PATH から探す</summary>
         public string? Talosctl { get; set; }
     }
     /// <summary>v0.13 の targets[].talos</summary>

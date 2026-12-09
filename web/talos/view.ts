@@ -96,7 +96,7 @@ export class TalosView {
     term.onBinary((s) =>
       this.dash?.send(Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff)),
     );
-    // ダッシュボードは端末の大きさで描くので、変わったら talosctl に伝える(ConPTY の大きさを変える)
+    // ダッシュボードは端末の大きさで描くので、変わったら talosctl に伝える(擬似端末の大きさを変える)
     term.onResize(({ cols, rows }) => this.dash?.resize(cols, rows));
     void this.connect();
   }

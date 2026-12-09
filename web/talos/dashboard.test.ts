@@ -110,7 +110,7 @@ describe("Talos のダッシュボード", () => {
       "talos の先の talosctl",
     );
     expect(explainDashboardError("talosconfig unreadable")).toContain(
-      "setup.ps1",
+      "talosconfig の場所",
     );
     expect(explainDashboardError("token rejected")).toContain("mado.json");
     expect(explainDashboardError("")).toBe("ダッシュボードを終了しました");
@@ -148,7 +148,7 @@ describe("Talos のダッシュボード", () => {
     expect(
       explainPowerResult(reboot, { ok: false, reason: "talosctl not found" })
         .text,
-    ).toContain("talosctl.exe が見つかりません");
+    ).toContain("talosctl が見つかりません");
     expect(
       explainPowerResult(reboot, { ok: false, reason: "busy" }).text,
     ).toContain("ほかの電源の操作");
@@ -163,7 +163,7 @@ describe("Talos のダッシュボード", () => {
     expect(expiryNote(days(90), now)).toBeUndefined();
     expect(expiryNote(days(EXPIRY_WARN_DAYS), now)).toBeUndefined();
     expect(expiryNote(days(5.5), now)).toEqual({
-      text: "Talos の証明書はあと 5 日で切れます。gitops の mado/setup.ps1 を流し直してください",
+      text: "Talos の証明書はあと 5 日で切れます。talosconfig を作り直してください",
       kind: "warn",
     });
     expect(expiryNote(days(-1), now)?.kind).toBe("error");

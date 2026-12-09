@@ -10,7 +10,8 @@ namespace Mado;
 
 /// <summary>
 /// Talos のダッシュボードの先の設定(mado.json の type が talos の先)。
-/// Talosconfig は DPAPI で保護した talosconfig の場所(os:operator の役割のもの。設定は変えられない)。Talosctl が無ければ PATH から探す
+/// Talosconfig は talosconfig の場所(os:operator の役割のもの。設定は変えられない)。Windows では DPAPI で保護したもの、Linux では平文のファイル。
+/// Talosctl が無ければ PATH から探す
 /// </summary>
 internal sealed partial record TalosOptions(string Talosconfig, string Node, IReadOnlyList<string> Endpoints, string? Talosctl = null)
 {
@@ -23,7 +24,7 @@ internal static class TalosCommand
 {
     /// <summary>
     /// talosctl に渡す引数。いつも `--talosconfig &lt;設定&gt; --nodes &lt;node&gt; --endpoints &lt;endpoints&gt; dashboard` の形。
-    /// configPath は talosconfig を渡す名前付きパイプ(TalosSecret、ConfigPipe)
+    /// configPath は talosconfig の場所(Windows では渡すための名前付きパイプ。TalosSecret、ConfigPipe)
     /// </summary>
     public static IReadOnlyList<string> Arguments(TalosOptions o, string configPath) =>
         ["--talosconfig", configPath, "--nodes", o.Node, "--endpoints", string.Join(',', o.Endpoints), "dashboard"];
@@ -77,15 +78,16 @@ internal static class TalosCommand
 }
 
 /// <summary>
-/// DPAPI で保護した talosconfig を開く。鍵は LocalMachine の範囲で保護してあり(gitops の mado/setup.ps1)、
-/// ファイルの ACL(SYSTEM と Administrators だけ)で読める人を絞る。復号した中身はメモリにだけ置き、名前付きパイプで talosctl に渡す
+/// talosconfig を開く。Windows では DPAPI で保護したもので、鍵は LocalMachine の範囲で保護してあり、
+/// ファイルの ACL(SYSTEM と Administrators だけ)で読める人を絞る。復号した中身はメモリにだけ置き、名前付きパイプで talosctl に渡す。
+/// ほか(Linux のコンテナ)では平文のファイル(Kubernetes の Secret を読み取りだけで置いたもの)で、talosctl にはその場所を渡す
 /// </summary>
 internal static partial class TalosSecret
 {
-    /// <summary>復号した talosconfig。Windows でしか開けない</summary>
+    /// <summary>talosconfig の中身。Windows では DPAPI を外したもの</summary>
     public static byte[] Read(string path)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("DPAPI は Windows だけ");
+        if (!OperatingSystem.IsWindows()) return File.ReadAllBytes(path);
         var blob = File.ReadAllBytes(path);
         try { return Dpapi.Unprotect(blob); }
         finally { CryptographicOperations.ZeroMemory(blob); }
@@ -124,7 +126,6 @@ internal static partial class TalosSecret
     /// <summary>画面に出す期限。ファイルの更新時刻が同じあいだは覚えておく。開けなければ null</summary>
     public static DateTimeOffset? NotAfterOf(string path)
     {
-        if (!OperatingSystem.IsWindows()) return null;
         DateTime written;
         try { written = File.GetLastWriteTimeUtc(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
@@ -158,7 +159,7 @@ internal sealed class TalosStartException(string reason, string? detail = null) 
     public string Reason { get; } = reason;
 }
 
-/// <summary>擬似端末で動かしているもの。ConPty(Windows)と、試験の偽物</summary>
+/// <summary>擬似端末で動かしているもの。ConPty(Windows)、PosixPty(Linux)と、試験の偽物</summary>
 internal interface ITerminal : IAsyncDisposable
 {
     /// <summary>画面に出すバイト。0 は終わった(プロセスが終わり、出力を出し切った)</summary>
@@ -178,7 +179,7 @@ internal delegate Task<ITerminal> TerminalStarter(TalosOptions talos, int cols, 
 ///
 /// 1. 最初にテキストで {"token": "...", "cols": 120, "rows": 40} を送る。token は /api/token の使い捨てのもの。
 ///    トークンの中の先が Talos の先(mado.json の type が talos)のときだけ続ける
-/// 2. mado が talosctl を擬似端末(ConPTY)で動かす。引数は mado.json の値だけで決まる(TalosCommand)
+/// 2. mado が talosctl を擬似端末(Windows は ConPTY、Linux は pty)で動かす。引数は mado.json の値だけで決まる(TalosCommand)
 /// 3. あとはバイナリが端末の入出力。テキストの {"cols": .., "rows": ..} は大きさを変える
 ///
 /// 失敗したら WebSocket を理由つきで閉じる。理由は短い英語(WebSocket の理由は 123 バイトまで)。talosctl が終われば "exited &lt;コード&gt;"
@@ -376,18 +377,23 @@ internal sealed record TalosResize(
     [property: System.Text.Json.Serialization.JsonPropertyName("cols")] int Cols,
     [property: System.Text.Json.Serialization.JsonPropertyName("rows")] int Rows);
 
-/// <summary>本物の端末。talosctl を ConPTY で動かし、talosconfig は名前付きパイプで渡す</summary>
+/// <summary>
+/// 本物の端末。Windows では talosctl を ConPTY で動かし、talosconfig は名前付きパイプで渡す。
+/// Linux では pty で動かし、talosconfig は置いてある平文のファイルの場所をそのまま渡す
+/// </summary>
 internal static class TalosTerminal
 {
     public static Task<ITerminal> Start(TalosOptions o, int cols, int rows, Action<string> log) =>
-        Task.FromResult<ITerminal>(Spawn(o, path => TalosCommand.Arguments(o, path), cols, rows, log));
+        Task.FromResult(Spawn(o, path => TalosCommand.Arguments(o, path), cols, rows, log));
 
-    /// <summary>talosctl を ConPTY で動かす。引数は args(talosconfig のパイプの名前から作る)だけ</summary>
-    internal static ConPty Spawn(TalosOptions o, Func<string, IReadOnlyList<string>> args, int cols, int rows, Action<string> log)
+    /// <summary>talosctl を擬似端末で動かす。引数は args(talosconfig の場所から作る)だけ</summary>
+    internal static ITerminal Spawn(TalosOptions o, Func<string, IReadOnlyList<string>> args, int cols, int rows, Action<string> log)
     {
-        if (!OperatingSystem.IsWindows()) throw new TalosStartException("not supported", "ConPTY は Windows だけ");
-        var exe = TalosCommand.FindTalosctl(o, Environment.GetEnvironmentVariable("PATH"), File.Exists)
-            ?? throw new TalosStartException("talosctl not found", o.Talosctl ?? "PATH に talosctl.exe が無い");
+        string Exe() => TalosCommand.FindTalosctl(o, Environment.GetEnvironmentVariable("PATH"), File.Exists)
+            ?? throw new TalosStartException("talosctl not found", o.Talosctl ?? "PATH に talosctl が無い");
+        if (OperatingSystem.IsLinux()) return SpawnPosix(o, Exe(), args, cols, rows);
+        if (!OperatingSystem.IsWindows()) throw new TalosStartException("not supported", "擬似端末は Windows と Linux だけ");
+        var exe = Exe();
         byte[] secret;
         try { secret = TalosSecret.Read(o.Talosconfig); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
@@ -408,6 +414,22 @@ internal static class TalosTerminal
             throw new TalosStartException("start failed", e.Message);
         }
     }
+
+    /// <summary>
+    /// Linux。talosconfig は平文のファイル(Kubernetes の Secret)なので、場所をそのまま talosctl に渡す。
+    /// 読めることだけ先に確かめる(talosctl の分かりにくい失敗の前に、理由を返す)
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    static PosixPty SpawnPosix(TalosOptions o, string exe, Func<string, IReadOnlyList<string>> args, int cols, int rows)
+    {
+        try { using var _ = File.OpenRead(o.Talosconfig); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new TalosStartException("talosconfig unreadable", $"{o.Talosconfig}: {e.Message}");
+        }
+        try { return PosixPty.Start(exe, args(o.Talosconfig), cols, rows); }
+        catch (IOException e) { throw new TalosStartException("start failed", e.Message); }
+    }
 }
 
 /// <summary>Talos の電源の操作。ブラウザが選べるのはこの 2 つだけ</summary>
@@ -423,8 +445,8 @@ internal sealed record TalosPowerResult(
 internal delegate Task<TalosPowerResult> TalosPowerRunner(TalosOptions talos, TalosPower action, CancellationToken ct);
 
 /// <summary>
-/// `talosctl shutdown|reboot --wait=false` を動かして、終わるまで待つ。talosconfig はダッシュボードと同じく名前付きパイプで渡すので、
-/// talosctl は ConPTY(画面の見えない端末)で動かし、出力の最後の行を失敗の理由にする
+/// `talosctl shutdown|reboot --wait=false` を動かして、終わるまで待つ。talosconfig はダッシュボードと同じ渡し方(Windows は名前付きパイプ)なので、
+/// talosctl は擬似端末(画面の見えない端末)で動かし、出力の最後の行を失敗の理由にする
 /// </summary>
 internal static partial class TalosPowerCommand
 {
@@ -433,7 +455,7 @@ internal static partial class TalosPowerCommand
 
     public static async Task<TalosPowerResult> Run(TalosOptions o, TalosPower action, Action<string> log, CancellationToken ct)
     {
-        ConPty pty;
+        ITerminal pty;
         try { pty = TalosTerminal.Spawn(o, path => TalosCommand.PowerArguments(o, path, action), 200, 25, log); }
         catch (TalosStartException e)
         {

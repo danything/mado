@@ -171,7 +171,7 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
   電源は、「電源オン」が 1 回押しで入ることと、強制電源オフが 2 回押しのままであることを見る。
   パスワードの保存は、違うパスワードを保存しないこと、つながると保存して次から欄に入ること(自動ではつながない)、IndexedDB に平文が無く鍵を取り出せないこと、ほかの先に持ち越さないこと、保存したもので断られたら 1 度でやめて入れ直さないこと、上書き、「保存を消去」、チェックを外してつなぐと消えること、ログアウトで消えることを見る。
   試験の mado は http なので、そのままの Chromium には WebCrypto が無い。まずそのまま開いて、チェックが出ずに AMT を開けることを見てから、`--unsafely-treat-insecure-origin-as-secure` を付けた Chromium で保存を試す。
-  Talos のダッシュボードの先(`z440-talos`)も並べ、一覧から開くと `/ws/talos` につなぎ、閉じた理由と「もう一度開く」が出るところまで試す(Linux の mado には ConPTY が無いので、talosctl は動かさず「not supported」で閉じる。[talos.md](talos.md#試験))
+  Talos のダッシュボードの先(`z440-talos`)も並べ、一覧から開くと `/ws/talos` につなぎ、閉じた理由と「もう一度開く」が出るところまで試す(偽の talosctl を pty で動かし、電源の操作も受け付けられるところまで。[talos.md](talos.md#試験))
 
 ```powershell
 wslc network create amtnet   # 「address pool」で失敗したら --subnet 10.231.77.0/24 などを付ける

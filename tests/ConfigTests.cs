@@ -70,6 +70,26 @@ public class ConfigTests
     }
 
     [Test]
+    public async Task tls_が_proxy_なら_origin_は_https_で_ACME_も_webtransport_も使わない()
+    {
+        const string proxy = """
+            "host": "md.example.com",
+            "tls": "proxy",
+            "listen": { "http": 8080 },
+            "oidc": { "issuer": "https://idp.example.com", "client_id": "id", "client_secret": "s" }
+            """;
+        // 待ち受けの port は origin に入れない(外からは前のプロキシの 443 に来る)。acme.email は要らない
+        var c = Load($"{{ {proxy} }}");
+        await Assert.That(c.Origin).IsEqualTo("https://md.example.com");
+        await Assert.That(c.Listen.Http).IsEqualTo(8080);
+        await Assert.That(c.WebTransportPort).IsEqualTo(0);
+        var e = Assert.Throws<ConfigException>(() => Load($"{{ {proxy}, \"webtransport\": true }}"));
+        await Assert.That(e.Message).Contains("acme");
+        e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"tls\": \"https\" }}"));
+        await Assert.That(e.Message).Contains("proxy");
+    }
+
+    [Test]
     public async Task 古い_TOML_には_JSON_に変わったと言う()
     {
         var e = Assert.Throws<ConfigException>(() => Load("host = \"x\"", "mado.toml"));
