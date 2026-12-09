@@ -122,8 +122,8 @@ setup.ps1 が管理者の talosconfig(SOPS の Talos の CA からその場で�
 
 - `dotnet run --project tests/Mado.Tests.csproj`(`tests/TalosTests.cs`): 設定の読み込みと間違い、コマンド(ダッシュボードと電源の操作)が固定の形であること、電源の操作の失敗の理由(端末の出力の最後の行)、引数の囲み方、talosctl の探し方、証明書の期限(使う context の crt)、同時の数の上限、
   `/ws/talos` の中継(偽の端末で、トークンと先の種類、入力と大きさの変更、終わり方)。Windows では DPAPI、ConPTY(`cmd.exe` の出力と終了コード)、名前付きパイプ(ほかのプロセスには渡さず、動かしたプロセスには渡す)も
-- `bun test web/talos`(`web/talos/dashboard.test.ts`): 最初のメッセージと大きさの変更、閉じた理由の文、期限の知らせ、電源の操作の結果の文
-- `tools/amt-e2e/`([amt.md](amt.md#試験)): Linux のコンテナの mado に talos の先を並べ、`e2e.ts` は `/ws/talos` が talos の先のトークンだけを受けること、`ui.cjs` は headless の Chromium で一覧から talos の先を選び(欄が隠れ、ボタンが「開く」)、押すと `/ws/talos` につなぎ、閉じた理由と「もう一度開く」が出て、開き直せることを確かめる。電源の操作は、`e2e.ts` が API の確かめ(Origin・ログイン・先の種類・操作の名前)を、`ui.cjs` がバーの 2 回押し(1 回目で文が変わり赤い字、3 秒で戻る、キーボードで 2 回押すと `POST /api/talos/<名前>/reboot` を 1 度だけ送り、結果がバーに出る)を見る。
+- `dotnet run --project tests/web`(`web/talos/dashboard.test.ts`): 最初のメッセージと大きさの変更、閉じた理由の文、期限の知らせ、電源の操作の結果の文
+- e2e(`tests/e2e/AmtTests.cs`、[amt.md](amt.md#試験)): Linux のコンテナの mado に talos の先を並べ、`Api` は `/ws/talos` が talos の先のトークンだけを受けること、`Ui` は headless の Chromium で一覧から talos の先を選び(欄が隠れ、ボタンが「開く」)、押すと `/ws/talos` につなぎ、閉じた理由と「もう一度開く」が出て、開き直せることを確かめる。電源の操作は、`Api` が API の確かめ(Origin・ログイン・先の種類・操作の名前)を、`Ui` がバーの 2 回押し(1 回目で文が変わり赤い字、3 秒で戻る、キーボードで 2 回押すと `POST /api/talos/<名前>/reboot` を 1 度だけ送り、結果がバーに出る)を見る。
   Linux には ConPTY が無いので、mado は talosctl を動かすところで「not supported」で閉じる
 - 本物の `talosctl dashboard`(Windows 版 v1.15.0-alpha.2)を ConPTY と名前付きパイプで動かし、画面が描かれること、大きさの変更、`q` で終了コード 0 になることを手元で確かめた(ノードにはつながない設定で)。
   v0.14 では Windows の mado に talos の先を書き、`/api/token` と `/ws/talos` をブラウザの代わりに話して、ダッシュボードの画面(ノードに届かない知らせつき)が流れてくることと、`q` で `exited 0` で閉じることを確かめた。電源の操作も `POST /api/talos/<名前>/reboot` で本物の talosctl が `--wait=false` を受け、届かないノードの理由(最後の行)が返ることを確かめた

@@ -1,0 +1,230 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Playwright;
+
+namespace Mado.E2E;
+
+/// <summary>
+/// mado の WebTransport を headless の Chromium で試す。tools/wt-e2e/run.sh の mado(名前 mado.test)と xrdp(名前 xrdp)が
+/// 同じ wslc network にいて、run.sh が書いた CA を Chromium(NSS)に信頼させてあること(tools/wt-e2e/e2e.sh)。
+/// 動かし方は docs/rdp-client.md の「試験」。MADO_E2E=wt のときだけ動く
+/// </summary>
+public class WebTransportTests
+{
+    const string Origin = "https://mado.test";
+
+    static string RelayToken() => E2E.Sign(new()
+    {
+        ["sub"] = "u1",
+        ["target"] = "xrdp",
+        ["jti"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)),
+        ["name"] = "e2e",
+    }, 60);
+
+    sealed record Relay(bool Ready, string? Error, int ReadyMs, int TotalMs, int Length, string[]? Tags, string? Hex)
+    {
+        public override string ToString() => JsonSerializer.Serialize(this with { Hex = null });
+    }
+
+    // ページの中で動かす。CONNECT の ?token= に connectToken を付けて開き、RDCleanPath の要求を送って応答の DER を読む
+    static async Task<Relay> RelayOverWt(IPage page, string url, string token, string? connectToken = null)
+    {
+        var json = await page.EvaluateAsync<string>(RelayScript, new { url = $"{url}?token={Uri.EscapeDataString(connectToken ?? token)}", token });
+        return JsonSerializer.Deserialize<Relay>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    const string RelayScript = """
+        async ({ url, token }) => {
+          const tlv = (tag, ...parts) => {
+            const body = parts.reduce((a, p) => new Uint8Array([...a, ...p]), new Uint8Array());
+            const n = body.length;
+            const len = n < 128 ? [n] : n < 256 ? [0x81, n] : [0x82, n >> 8, n & 255];
+            return new Uint8Array([tag, ...len, ...body]);
+          };
+          const utf8 = (s) => tlv(0x0c, new TextEncoder().encode(s));
+          const x224 = new Uint8Array([3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0]);
+          const req = tlv(
+            0x30,
+            tlv(0xa0, tlv(0x02, new Uint8Array([0x0d, 0x3e]))),
+            tlv(0xa2, utf8("xrdp")),
+            tlv(0xa3, utf8(token)),
+            tlv(0xa6, tlv(0x04, x224)),
+          );
+          const t0 = performance.now();
+          const wt = new WebTransport(url);
+          wt.closed.catch(() => {});
+          try {
+            await wt.ready;
+          } catch (e) {
+            return JSON.stringify({ ready: false, error: String(e) });
+          }
+          const ready = performance.now() - t0;
+          const s = await wt.createBidirectionalStream();
+          const w = s.writable.getWriter();
+          // 細かく分けて送る(サーバーは揃うまで溜める)
+          for (let i = 0; i < req.length; i += 7) await w.write(req.subarray(i, i + 7));
+          const r = s.readable.getReader();
+          let buf = new Uint8Array();
+          const want = () => {
+            if (buf.length < 2) return Infinity;
+            const l = buf[1];
+            if (l < 128) return 2 + l;
+            const k = l & 0x7f;
+            if (buf.length < 2 + k) return Infinity;
+            let n = 0;
+            for (let i = 0; i < k; i++) n = n * 256 + buf[2 + i];
+            return 2 + k + n;
+          };
+          try {
+            while (buf.length < want()) {
+              const { value, done } = await r.read();
+              if (done) break;
+              buf = new Uint8Array([...buf, ...value]);
+            }
+          } catch (e) {
+            return JSON.stringify({ ready: true, error: String(e), tags: [], hex: "" });
+          }
+          const total = performance.now() - t0;
+          // 外側の SEQUENCE の中のタグを並べる
+          const tags = [];
+          const head = buf[1] < 128 ? 2 : 2 + (buf[1] & 0x7f);
+          for (let i = head; i < buf.length; ) {
+            tags.push(buf[i].toString(16));
+            const l = buf[i + 1];
+            const k = l < 128 ? 0 : l & 0x7f;
+            let n = l < 128 ? l : 0;
+            for (let j = 0; j < k; j++) n = n * 256 + buf[i + 2 + j];
+            i += 2 + k + n;
+          }
+          const hex = Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+          wt.close();
+          return JSON.stringify({ ready: true, readyMs: Math.round(ready), totalMs: Math.round(total), length: buf.length, tags, hex });
+        }
+        """;
+
+    // 本物のクライアント(web/rdp の openTransport と RDCleanPath)。mado が配っている /rdp/*.js をそのまま読む。
+    // xrdp は NLA が無いので、TLS も選べる要求にする
+    const string ClientScript = """
+        async ({ token, wt }) => {
+          const { openTransport } = await import("/rdp/connect.js");
+          const cleanpath = await import("/rdp/rdcleanpath.js");
+          const x224 = await import("/rdp/x224.js");
+          const logs = [];
+          const { stream, kind } = await openTransport({ url: "wss://mado.test/ws", wt, token, onLog: (l) => logs.push(l) });
+          stream.write(cleanpath.request(x224.connectionRequest(x224.PROTOCOL.SSL | x224.PROTOCOL.HYBRID), token, "xrdp"));
+          const resp = await cleanpath.readResponse(stream);
+          stream.close();
+          return JSON.stringify({ kind, certs: resp.certChain.length, cc: resp.x224.length, logs });
+        }
+        """;
+
+    [Test]
+    public async Task WebTransport()
+    {
+        E2E.Require("wt");
+        var checks = new Checks();
+        using var pw = await E2E.Playwright();
+        await using var browser = await pw.Chromium.LaunchAsync(new()
+        {
+            // headless shell には WebTransport が無いことがある
+            Channel = "chromium",
+            // Chrome の QUIC は、手元で信頼させた CA の証明書を既定では断る。試験のときだけ許す
+            // route で返したページ(/e2e と evil.test)は「公開の網」の扱いになり、内側の網の mado.test へ出るのを Chromium が断る。
+            // ほかの origin を断るのが mado であることを見たいので、この確かめは切る
+            Args = ["--webtransport-developer-mode", "--disable-features=LocalNetworkAccessChecks"],
+        });
+        Console.WriteLine($"browser {browser.Version}");
+        var context = await browser.NewContextAsync();
+        await context.AddCookiesAsync([new Cookie
+        {
+            Name = "mado",
+            Value = E2E.Sign(new() { ["sub"] = "u1", ["name"] = "e2e" }, 3600),
+            Domain = "mado.test",
+            Path = "/",
+            Secure = true,
+            HttpOnly = true,
+        }]);
+        var page = await context.NewPageAsync();
+        page.Console += (_, m) => Console.WriteLine($"[console] {m.Text}");
+        await page.RouteAsync($"{Origin}/e2e", r => r.FulfillAsync(new() { ContentType = "text/html", Body = "<!doctype html><title>e2e</title>" }));
+        await page.RouteAsync("https://evil.test/e2e", r => r.FulfillAsync(new() { ContentType = "text/html", Body = "<!doctype html><title>evil</title>" }));
+
+        await page.GotoAsync($"{Origin}/e2e");
+        var info = await page.EvaluateAsync<string>("async () => JSON.stringify(await (await fetch(\"/api/session\")).json())");
+        checks.Check(JsonDocument.Parse(info).RootElement.TryGetProperty("wt", out var wt) && wt.GetString() == $"{Origin}/wt", $"/api/session に wt がある  {info}");
+
+        var token = RelayToken();
+        var good = await RelayOverWt(page, $"{Origin}/wt", token);
+        checks.Check(good.Ready && good.Tags is { } t && t.Contains("a6") && t.Contains("a7"), $"WebTransport で RDCleanPath の応答(x224 [6] と証明書 [7])  {good}");
+
+        var real = JsonDocument.Parse(await page.EvaluateAsync<string>(ClientScript, new { token = RelayToken(), wt = "https://mado.test/wt" })).RootElement;
+        checks.Check(real.GetProperty("kind").GetString() == "WebTransport" && real.GetProperty("certs").GetInt32() > 0,
+            $"web/rdp のクライアントが WebTransport で RDCleanPath を通す  {real}");
+        // UDP の来ない port を指す。WebTransport は時間切れになり、WebSocket に移る
+        var fallback = JsonDocument.Parse(await page.EvaluateAsync<string>(ClientScript, new { token = RelayToken(), wt = "https://mado.test:4443/wt" })).RootElement;
+        checks.Check(fallback.GetProperty("kind").GetString() == "WebSocket" && fallback.GetProperty("certs").GetInt32() > 0,
+            $"WebTransport が開かなければ WebSocket に移る  {fallback}");
+
+        var replay = await RelayOverWt(page, $"{Origin}/wt", token);
+        checks.Check(!replay.Ready, $"使ったトークンでは CONNECT から断る  {replay.Error}");
+        var bad = await RelayOverWt(page, $"{Origin}/wt", "bad");
+        checks.Check(!bad.Ready, $"でたらめなトークンは CONNECT から断る  {bad.Error}");
+        var other = await RelayOverWt(page, $"{Origin}/wt", RelayToken(), RelayToken());
+        // http_status_code は [1] INTEGER 401 → a1 04 02 02 01 91
+        checks.Check(other.Ready && other.Tags is { } ot && ot.Contains("a1") && other.Hex!.Contains("a10402020191"),
+            $"CONNECT と違うトークンを RDCleanPath に入れたら 401  {other}");
+        var path = await RelayOverWt(page, $"{Origin}/other", RelayToken());
+        checks.Check(!path.Ready, $"/wt 以外のパスは開かない  {path.Error}");
+
+        // 放っておいた口は閉じられる。CONNECT の後に stream を開かないとき、開いても要求を送らないとき(どちらも 10 秒)
+        var idle = JsonDocument.Parse(await page.EvaluateAsync<string>("""
+            async (url) => {
+              const t0 = performance.now();
+              const wt = new WebTransport(url);
+              await wt.ready;
+              const info = await Promise.race([
+                wt.closed.then((i) => JSON.stringify(i), (e) => String(e)),
+                new Promise((r) => setTimeout(() => r("まだ開いている"), 15000)),
+              ]);
+              return JSON.stringify({ info, ms: Math.round(performance.now() - t0) });
+            }
+            """, $"{Origin}/wt?token={Uri.EscapeDataString(RelayToken())}")).RootElement;
+        checks.Check(idle.GetProperty("info").GetString() != "まだ開いている" && idle.GetProperty("ms").GetInt32() < 13000,
+            $"stream を開かないセッションは 10 秒で閉じる  {idle}");
+        var silent = JsonDocument.Parse(await page.EvaluateAsync<string>("""
+            async (url) => {
+              const t0 = performance.now();
+              const wt = new WebTransport(url);
+              wt.closed.catch(() => {});
+              await wt.ready;
+              const s = await wt.createBidirectionalStream();
+              // 何か書かないと stream がサーバーに届かない。RDCleanPath の頭の 1 バイトだけ送る
+              const w = s.writable.getWriter();
+              await w.write(new Uint8Array([0x30]));
+              const r = s.readable.getReader();
+              let n = 0;
+              let hex = "";
+              try {
+                for (;;) {
+                  const { value, done } = await r.read();
+                  if (done) break;
+                  n += value.length;
+                  hex += Array.from(value, (b) => b.toString(16).padStart(2, "0")).join("");
+                }
+              } catch (e) {
+                hex += ` ${e}`;
+              }
+              return JSON.stringify({ n, hex, ms: Math.round(performance.now() - t0) });
+            }
+            """, $"{Origin}/wt?token={Uri.EscapeDataString(RelayToken())}")).RootElement;
+        // http_status_code 408 → a1 04 02 02 01 98
+        checks.Check(silent.GetProperty("hex").GetString()!.Contains("a10402020198") && silent.GetProperty("ms").GetInt32() < 13000,
+            $"要求を送り切らない stream は 10 秒で 408 を返して閉じる  {silent}");
+
+        await page.GotoAsync("https://evil.test/e2e");
+        var evil = await RelayOverWt(page, $"{Origin}/wt", RelayToken());
+        checks.Check(!evil.Ready, $"ほかの origin からは開かない  {evil.Error}");
+
+        checks.ThrowIfFailed();
+    }
+}

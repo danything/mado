@@ -1,10 +1,10 @@
 #!/bin/sh
 # mado を Linux のコンテナで動かす。WebTransport の試験用。
 # 証明書は自前の CA で作り、data/tls.crt と data/tls.key に置く(残りが 30 日より多いので ACME には行かない)。
-# session.key は決まった値にして、e2e.cjs がトークンを作れるようにする。
+# session.key は決まった値にして、試験(tests/e2e)がトークンを作れるようにする。
 # OIDC はログインのときにしか使わないので、でたらめな値でよい。
 #   wslc run --rm --name mado-e2e --network wtnet --network-alias mado.test -v "<リポジトリ>:/src" -w /src mado-wt-e2e sh tools/wt-e2e/run.sh
-# 先に dist/web を作っておく(bun run build:web)。
+# 画面は dotnet build server が書き出して埋め込む。試験の側は e2e.sh。
 set -e
 D=/tmp/mado-e2e
 rm -rf $D && mkdir -p $D/data
@@ -16,7 +16,7 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout data/tls.
 printf "subjectAltName=DNS:mado.test\nextendedKeyUsage=serverAuth\n" > ext.cnf
 openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out leaf.crt -days 60 -extfile ext.cnf 2>/dev/null
 cat leaf.crt ca.crt > data/tls.crt
-# Chrome に信頼させる CA。e2e.cjs の側で NSS に入れる。
+# Chrome に信頼させる CA。e2e.sh の側で NSS に入れる。
 # --ignore-certificate-errors-spki-list は TCP の https には効くが、WebTransport(QUIC)には効かない
 cp ca.crt /src/tools/wt-e2e/.ca.crt
 # session.key は 32 バイトの 0x01

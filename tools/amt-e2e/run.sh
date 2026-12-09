@@ -1,12 +1,11 @@
 #!/bin/sh
 # mado を Linux のコンテナで動かす。AMT の電源と SOL、Talos のダッシュボードの入口の試験用(tls は off、http の 8080)。
 # Linux には ConPTY が無いので、Talos の先は talosctl を動かすところで「not supported」で閉じる。
-# session.key は決まった値にして、e2e.ts が Cookie とトークンを作れるようにする。OIDC はログインのときにしか使わないので、でたらめな値でよい。
+# session.key は決まった値にして、試験(tests/e2e)が Cookie とトークンを作れるようにする。OIDC はログインのときにしか使わないので、でたらめな値でよい。
+# 偽の AMT(amt.test)は試験の側(e2e.sh)が立てる。画面は dotnet build server が書き出して埋め込む。
 #   wslc network create amtnet
-#   wslc run -d --rm --name amt --network amtnet --network-alias amt.test -v "<リポジトリ>:/app" -w /app oven/bun:1 bun tools/amt-e2e/fake-amt.ts
 #   wslc run -d --rm --name mado-amt --network amtnet --network-alias mado.test -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/run.sh
-#   wslc run --rm --network amtnet -v "<リポジトリ>:/app" -w /app oven/bun:1 bun tools/amt-e2e/e2e.ts
-# 先に dist/web を作っておく(bun run build:web)。
+#   wslc run --rm --network amtnet --network-alias amt.test -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/e2e.sh
 set -e
 D=/tmp/mado-amt
 rm -rf $D && mkdir -p $D/data

@@ -1,4 +1,4 @@
-// 試験用の ZGFX の簡単な符号化器。文字、一致、生の並びだけを使う。zgfx.test.ts と tools/zgfx-bench.ts が使う。
+// 試験用の ZGFX の簡単な符号化器。文字、一致、生の並びだけを使う。zgfx.test.ts が使う。
 
 import { ZGFX_TOKENS } from "./zgfx.ts";
 

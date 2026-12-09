@@ -92,7 +92,7 @@ Windows の RDP の証明書の指紋は、接続先の PowerShell で調べら�
 
 証明書を作り直したとき(PC の名前を変えた、期限が来て作り直された、グループ ポリシーで別の証明書にしたなど)は、指紋が変わったという警告が出る。作り直したと分かっていれば「置き換えてつなぐ」でよい。
 
-`tools/rdp-input-smoke.ts` は画面を持たないので聞けない。`CERT_SHA256` で指紋を指定するか、試験のときだけ `INSECURE_TLS=1` で確かめずに進む。
+e2e(`tests/e2e/WebTransportTests.cs`)は RDCleanPath の応答で止め、TLS はつながないので聞かない。
 
 ## ユーザー名とパスワードの保存
 
@@ -152,7 +152,7 @@ RDP で違うところ:
 
 ## テスト
 
-単体テストは `bun test web`。PDU のバイト列、実データの矩形、偽の通信路での `RdpClient` などを確かめる。ホストに bun や node は入れず、wslc のコンテナで動かす。
+単体テストは `dotnet run --project tests/web`(試験を tsc で書き出し、Chromium で動かす)。PDU のバイト列、実データの矩形、偽の通信路での `RdpClient` などを確かめる。ホストに .NET SDK は入れず、wslc のコンテナで動かしてよい。
 
 ### xrdp(MCS から画面、入力、クリップボードまで。CredSSP は無い)
 
@@ -160,13 +160,26 @@ RDP で違うところ:
 wslc run -d --name xrdp -p 13389:3389 danielguerra/ubuntu-xrdp:latest     # 0.9.5。ubuntu / ubuntu。RemoteFX で送る
 wslc build -t mado-xrdp-gfx tools/xrdp-gfx                                  # GFX と H.264 を試すとき(xrdp 0.10 を --enable-x264 で)
 wslc run -d --name xrdp-gfx -p 13390:3389 mado-xrdp-gfx
-wslc run --rm -v "${PWD}:/app" -w /app oven/bun:1 bun build tools/rdp-input-smoke.ts --target node --outfile out/in.mjs
-wslc run --rm -v "${PWD}:/app" -w /app -e HOST=<xrdp のコンテナの IP> -e PORT=3389 -e OUT=/app/out/xrdp.png -e INSECURE_TLS=1 node:lts node out/in.mjs
+pwsh -File tools/hyperv-test/mini-mado.ps1 -Target 127.0.0.1 -TargetPort 13389   # ホストのブラウザで http://localhost:8790/
 ```
 
-`tools/rdp-input-smoke.ts` は接続して画面を PNG に保存し、ボタンのクリック、端末への入力、貼り付けを試す。bun の TLS は RDP の自己署名証明書を受け付けないので node で動かす。
-RDP の証明書は自己署名なので、手元のコンテナの xrdp を相手にするときは `INSECURE_TLS=1` で検証を外す(明示しないと CA で確かめて失敗する)。そのとき表示される指紋を `CERT_SHA256` に渡すと、その証明書かどうかだけを確かめる。手元のコンテナ以外につなぐときは `CERT_SHA256` を使う。
-xrdp は LICENSE_REQUEST を返すので、試験では `dummyLicense` で応答する。Windows は「ライセンス不要」を返す。
+画面、入力、クリップボードはブラウザで試す(xrdp の証明書は自己署名なので、指紋を確かめて「信頼してつなぐ」)。
+xrdp は LICENSE_REQUEST を返すので、クライアントは `dummyLicense` で応答する。Windows は「ライセンス不要」を返す。
+
+### WebTransport(mado から xrdp まで)
+
+`tests/e2e/WebTransportTests.cs`(`MADO_E2E=wt` のときだけ動く)。Linux のコンテナで mado(`tools/wt-e2e/run.sh`、自前の CA の証明書)と xrdp を動かし、もう 1 つのコンテナ(`tools/wt-e2e/e2e.sh`)の headless の Chromium から `/wt` を開く。
+RDCleanPath の応答(x224 と証明書)、mado が配る `/rdp/connect.js` の `openTransport` が WebTransport を選ぶことと、開かなければ WebSocket に移ること、使ったトークン・でたらめなトークン・CONNECT と違うトークン(401)・`/wt` 以外のパス・ほかの origin を断ること、放っておいた口が 10 秒で閉じること(要求を送り切らなければ 408)を見る。
+
+```powershell
+wslc build -t mado-xrdp-gfx tools/xrdp-gfx
+wslc build -t mado-wt-e2e tools/wt-e2e
+wslc network create wtnet
+wslc run -d --rm --name xrdp --network wtnet --network-alias xrdp mado-xrdp-gfx
+wslc run -d --rm --name mado-e2e --network wtnet --network-alias mado.test -v "${PWD}:/src" -w /src mado-wt-e2e sh tools/wt-e2e/run.sh
+# mado が待ち受けてから(wslc logs mado-e2e)
+wslc run --rm --network wtnet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/e2e.sh
+```
 
 ### Windows(Hyper-V)
 
@@ -175,7 +188,7 @@ wslc のコンテナからは Hyper-V の Default Switch 上の VM に届かな�
 
 ```powershell
 pwsh -File tools/hyperv-test/new-test-vm.ps1 -Iso <Windows 11 の ISO>   # UAC で昇格。IP とパスワードは ~/.mado-test/ に
-wslc run --rm -v "${PWD}:/app" -w /app oven/bun:1 bun run build:web
+wslc run --rm -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 dotnet build server   # 画面を server/obj/Debug/net11.0/web に書き出す
 pwsh -File tools/hyperv-test/mini-mado.ps1 -Target <VM の IP>          # http://localhost:8790/(本物の Relay.cs をコンパイルして使う)
 pwsh -File tools/hyperv-test/vm-exec.ps1 -Command 'quser'              # VM の中でコマンドを実行(PowerShell Direct)
 pwsh -File tools/hyperv-test/add-gpu.ps1                               # ホストの GPU を VM に割り当てる(GPU-P)

@@ -1,5 +1,5 @@
 // X.224 / MCS の試験。実機で取った応答や、よく知られたバイト列と突き合わせる。
-// 実行: bun test
+// 実行: dotnet run --project tests/web
 
 import { describe, expect, test } from "../testing.ts";
 import { concat, fromHex, hex, Writer } from "./bytes.ts";

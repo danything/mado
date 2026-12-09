@@ -32,6 +32,8 @@ jobs:
       - run: dotnet build tests/web/Mado.Web.Tests.csproj
       - run: pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install --with-deps chromium
       - run: dotnet run --project tests/web/Mado.Web.Tests.csproj --no-build
+      # e2e(tests/e2e)はコンテナで手で動かす(README)。ここではビルドが通ることだけ見る
+      - run: dotnet build tests/e2e/Mado.E2E.csproj
 
   # Windows 用の exe(Native AOT)と MSI が作れること。作ったものは捨てる(配るのは release.yml)
   package:
