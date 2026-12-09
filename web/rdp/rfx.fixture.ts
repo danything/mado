@@ -1,6 +1,6 @@
 // RemoteFX の試験用の部品。実機(xrdp)から取ったタイルの成分、RemoteFX のストリームを組み立てる関数、往復の試験に使う RLGR3 の符号化を置く。
 
-import { concat, fromHex, Writer } from "./bytes";
+import { concat, fromHex, Writer } from "./bytes.ts";
 
 /** xrdp が送ってきたタイルの Y / Cb / Cr(RLGR3)と、量子化の 5 バイト。タイルの位置は (8, 7) で、壁紙の青いグラデーション */
 export const REAL_TILE = {

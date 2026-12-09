@@ -2,8 +2,8 @@
 // talosctl dashboard を出す。上の常に出ているバーに名前・種類・期限の知らせ・電源の操作(2 回押しで確定)・「閉じる」。
 // AMT と違ってこの画面で入れるものは無い(talosctl の鍵は mado の PC にあり、mado.json で決まる)。
 
-import { gray, openTerminal, type Tty } from "../term";
-import { TwoPress } from "../two-press";
+import { gray, openTerminal, type Tty } from "../term.ts";
+import { TwoPress } from "../two-press.ts";
 import {
   DashboardSession,
   expiryNote,
@@ -12,7 +12,7 @@ import {
   TALOS_POWER,
   type TalosPowerAction,
   type TalosPowerResult,
-} from "./dashboard";
+} from "./dashboard.ts";
 
 export type TalosTarget = {
   name: string;

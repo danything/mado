@@ -2,8 +2,8 @@
 // 残差(residual)、帯(bands。縦の棒 vBar のキャッシュを使う)、サブコーデック(生 / NSCodec / RLEX)の順に重ねて描く。
 // グリフのキャッシュと vBar のキャッシュはセッションを通して持つので、1 つの ClearDecoder を使い続ける。
 
-import { MAX_PIXELS } from "./bitmap";
-import { Reader } from "./bytes";
+import { MAX_PIXELS } from "./bitmap.ts";
+import { Reader } from "./bytes.ts";
 
 const FLAG_GLYPH_INDEX = 0x01;
 const FLAG_GLYPH_HIT = 0x02;

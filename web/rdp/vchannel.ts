@@ -1,8 +1,8 @@
 // 静的仮想チャネル([MS-RDPBCGR] 2.2.6)。1 つのメッセージを断片に分けて運ぶ。
 // 断片には 8 バイトのヘッダーが付き、全体の長さとフラグが入る。
 
-import { concat, Reader, Writer } from "./bytes";
-import type { Bulk } from "./mppc";
+import { concat, Reader, Writer } from "./bytes.ts";
+import type { Bulk } from "./mppc.ts";
 
 /** 1 つの断片の本体の最大。VCChunkSize の既定の値 */
 export const CHUNK_SIZE = 1600;

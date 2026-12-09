@@ -1,7 +1,7 @@
 // クリップボード([MS-RDPECLIP])。扱うのは CF_UNICODETEXT の文字列だけ。
 // ブラウザのクリップボードとのやりとりは、呼び出し側が onRemoteText と setLocalText で行う。
 
-import { concat, Reader, Writer } from "./bytes";
+import { concat, Reader, Writer } from "./bytes.ts";
 
 const MSG = {
   MONITOR_READY: 0x0001,

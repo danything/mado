@@ -1,6 +1,6 @@
 // mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Windows のサービスとして動く。
 //
-//   https://<host>/             画面。web/ の RDP クライアントを bun でビルドして exe に埋め込んである
+//   https://<host>/             画面。web/ の RDP クライアントを tsc で書き出して exe に埋め込んである(WebAssets.cs)
 //   https://<host>/login        OIDC のログインへ
 //   https://<host>/callback     OIDC から戻ってくる口
 //   https://<host>/logout       ログアウト

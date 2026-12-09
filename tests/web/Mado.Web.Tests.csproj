@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    画面 (web/) の試験。web/**/*.test.ts を tsc で書き出し、Playwright の Chromium で開いて動かす (WebTests.cs)。
+    試験の枠は web/testing.ts (bun:test と同じ形)。試験 1 つが TUnit の試験 1 つになる。
+    tests/Mado.Tests とは分ける: ブラウザが要るので。初めて動かす前に Chromium を入れる:
+      pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install chromium   (Linux で足りないライブラリも入れるなら with-deps を付ける。.github/workflows/check.yml)
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Mado.Web.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+    <PackageReference Include="TUnit" Version="1.90.6" />
+  </ItemGroup>
+
+  <!-- 試験も入れた web/ の全部 (リポジトリの直下の tsconfig.json) を、出力の web/ に書き出す -->
+  <PropertyGroup>
+    <WebTsConfig>$(MSBuildThisFileDirectory)../../tsconfig.json</WebTsConfig>
+  </PropertyGroup>
+  <Import Project="../../web/web.targets" />
+  <Target Name="_WebOutDir">
+    <PropertyGroup>
+      <WebOutDir>$(MSBuildProjectDirectory)/$(OutDir)web/</WebOutDir>
+    </PropertyGroup>
+  </Target>
+  <Target Name="CompileWebTests" DependsOnTargets="_WebOutDir;CompileWeb" AfterTargets="Build" />
+</Project>

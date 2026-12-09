@@ -1,17 +1,17 @@
 // つなぐ手順([MS-RDPBCGR] 1.3.1.1)。RDCleanPath → CredSSP → MCS → Client Info → ライセンス → 能力 → 同期の順に進める。
 // 終わると、画面の更新と入力を流せる Session を返す。
 
-import { AutoDetect } from "./autodetect";
-import { concat, Reader } from "./bytes";
-import { credssp } from "./credssp";
-import { Reassembler, type Update } from "./fastpath";
-import * as mcs from "./mcs";
-import { Bulk } from "./mppc";
-import { identity } from "./ntlm";
-import * as pdu from "./pdu";
-import * as cleanpath from "./rdcleanpath";
-import { type Transport, WsStream, WtStream } from "./stream";
-import * as x224 from "./x224";
+import { AutoDetect } from "./autodetect.ts";
+import { concat, Reader } from "./bytes.ts";
+import { credssp } from "./credssp.ts";
+import { Reassembler, type Update } from "./fastpath.ts";
+import * as mcs from "./mcs.ts";
+import { Bulk } from "./mppc.ts";
+import { identity } from "./ntlm.ts";
+import * as pdu from "./pdu.ts";
+import * as cleanpath from "./rdcleanpath.ts";
+import { type Transport, WsStream, WtStream } from "./stream.ts";
+import * as x224 from "./x224.ts";
 
 export type ConnectOptions = {
   /** mado の /ws */

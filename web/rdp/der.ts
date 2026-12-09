@@ -1,8 +1,8 @@
 // 最低限の DER / BER。RDCleanPath、CredSSP の TSRequest、証明書からの公開鍵の取り出し、MCS の Connect Initial / Response で使う。
 // タグは 1 バイト目をそのまま数として扱う。0x30 は SEQUENCE、0xa0 + n は文脈 [n] の構造型。MCS の 0x7f65 のような 2 バイトのタグも 1 つの数にする。
 
-import { concat } from "./bytes";
-import type { ByteStream } from "./stream";
+import { concat } from "./bytes.ts";
+import type { ByteStream } from "./stream.ts";
 
 export const SEQUENCE = 0x30;
 export const INTEGER = 0x02;

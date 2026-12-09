@@ -2,7 +2,7 @@
 // Digest の応答はここで計算する。mado は Authorization をそのまま AMT に渡し、AMT の WWW-Authenticate を x-amt-authenticate で返す
 // (WWW-Authenticate のまま 401 を返すと、ブラウザが自分のログインの窓を出すため)。
 
-import { authorization, type Challenge, parseChallenge } from "./digest";
+import { authorization, type Challenge, parseChallenge } from "./digest.ts";
 import {
   clearBootOrder,
   element,
@@ -23,7 +23,7 @@ import {
   requestRedirectionState,
   RESOURCE,
   setBootConfigRole,
-} from "./wsman";
+} from "./wsman.ts";
 
 /** AMT がユーザー名かパスワードを受け付けなかった */
 export class AmtAuthError extends Error {}

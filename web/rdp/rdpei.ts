@@ -3,8 +3,8 @@
 // そのあとは触れている接触を 1 つのフレームにまとめて、TICK_MS ごとに TOUCH_EVENT で送る。
 // DOM は使わない。display.ts が CSS の位置を RDP の座標にしてから渡す。
 
-import { concat, Reader, Writer } from "./bytes";
-import type { DynamicChannel, DynamicHandler } from "./dvc";
+import { concat, Reader, Writer } from "./bytes.ts";
+import type { DynamicChannel, DynamicHandler } from "./dvc.ts";
 
 export const INPUT = "Microsoft::Windows::RDS::Input";
 

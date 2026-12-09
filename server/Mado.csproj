@@ -20,10 +20,28 @@
     <!-- Windows のサービスとして動く(UseWindowsService)。Microsoft 自身のパッケージ -->
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
   </ItemGroup>
-  <ItemGroup>
-    <!-- 画面(web/ を bun build したもの)を exe に埋め込む。先に `bun run build:web` で dist/web を作る -->
-    <EmbeddedResource Include="../dist/web/**" LogicalName="web/%(Filename)%(Extension)" />
-  </ItemGroup>
+  <!--
+    画面(web/)。ビルドのときに tsc で書き出し(web/web.targets の CompileWeb)、exe に埋め込む。配るのは WebAssets.cs。
+    リソースの名前は web/<書き出した場所からの道>(区切りは /)
+  -->
+  <PropertyGroup>
+    <WebTsConfig>$(MSBuildThisFileDirectory)../web/tsconfig.build.json</WebTsConfig>
+    <WebCopyAssets>true</WebCopyAssets>
+    <WebCompress>true</WebCompress>
+  </PropertyGroup>
+  <Import Project="../web/web.targets" />
+  <!-- IntermediateOutputPath(obj/<構成>/<TFM>/[<RID>/])は SDK の targets で決まるので、target の中で決める -->
+  <Target Name="_WebOutDir">
+    <PropertyGroup>
+      <WebOutDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)web/</WebOutDir>
+    </PropertyGroup>
+  </Target>
+  <Target Name="EmbedWeb" DependsOnTargets="_WebOutDir;CompileWeb" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <_WebOutput Include="$(WebOutDir)**/*" Exclude="$(WebOutDir).stamp" />
+      <EmbeddedResource Include="@(_WebOutput)" LogicalName="web/$([MSBuild]::ValueOrDefault('%(_WebOutput.RecursiveDir)', '').Replace('\', '/'))%(_WebOutput.Filename)%(_WebOutput.Extension)" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <!-- WebTransport に使う msquic(Windows の SChannel 版)。Microsoft 自身のパッケージ。BBR は 2.2 から。
          C++ 向けのパッケージで .NET の出力には自動で入らないので、下の CopyMsQuicBuild / CopyMsQuicPublish で exe の隣に置く。

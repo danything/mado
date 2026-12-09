@@ -2,8 +2,8 @@
 // 色の深さは 15 / 16 / 24 / 32。32 の圧縮は RDP 6.0 Planar で、Windows は RemoteFX を使わないときの画面をこれで送る。
 // 画面は 32 ビットで頼む。mcs.ts と pdu.ts の能力を参照。
 
-import { Reader } from "./bytes";
-import { LITTLE_ENDIAN } from "./rfx";
+import { Reader } from "./bytes.ts";
+import { LITTLE_ENDIAN } from "./rfx.ts";
 
 export type BitmapRect = {
   left: number;

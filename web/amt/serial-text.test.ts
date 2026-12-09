@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { cp437, SerialText } from "./serial-text";
+import { cp437, SerialText } from "./serial-text.ts";
 
 const bytes = (...b: number[]) => Uint8Array.from(b);
 

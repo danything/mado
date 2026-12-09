@@ -1,13 +1,23 @@
-import { describe, expect, test } from "bun:test";
+import { LoginVault } from "./saved-login.ts";
+import { describe, expect, test } from "./testing.ts";
 
-import { IDBFactory } from "fake-indexeddb";
-
-import { LoginVault } from "./saved-login";
-
-// WebCrypto は bun のもの、IndexedDB は fake-indexeddb(試験ごとに空の場所を作る)
+// WebCrypto と IndexedDB はブラウザの本物(tests/web が Chromium で動かす)。
+// IndexedDB は freshIndexedDB() ごとに名前の頭を変えて、空の場所を作る
 const subtle = crypto.subtle;
 
-async function open(indexedDB = new IDBFactory()): Promise<LoginVault> {
+let places = 0;
+function freshIndexedDB(): IDBFactory {
+  const prefix = `test-${++places}-`;
+  return {
+    open: (name: string, version?: number) =>
+      indexedDB.open(prefix + name, version),
+    deleteDatabase: (name: string) => indexedDB.deleteDatabase(prefix + name),
+    cmp: (a: unknown, b: unknown) => indexedDB.cmp(a, b),
+    databases: () => indexedDB.databases(),
+  };
+}
+
+async function open(indexedDB = freshIndexedDB()): Promise<LoginVault> {
   const v = await LoginVault.open({ indexedDB, subtle });
   if (!v) throw new Error("開けない");
   return v;
@@ -33,7 +43,7 @@ async function raw(idb: IDBFactory, store: string): Promise<unknown[]> {
 
 describe("保存するユーザー名とパスワード", () => {
   test("保存したものを読み出せる。開き直しても読める", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const v = await open(idb);
     expect(await v.load("amt", "z440")).toBeUndefined();
     await v.save("amt", "z440", { username: "admin", password: "P@ss 語" });
@@ -97,7 +107,7 @@ describe("保存するユーザー名とパスワード", () => {
   });
 
   test("すべて消すと鍵も無くなり、そのあとも保存できる", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const v = await open(idb);
     await v.save("amt", "pc", { username: "admin", password: "a" });
     await v.clear();
@@ -109,7 +119,7 @@ describe("保存するユーザー名とパスワード", () => {
   });
 
   test("置いてあるものに平文は無く、鍵は取り出せない", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const v = await open(idb);
     await v.save("amt", "pc", {
       username: "admin",
@@ -133,7 +143,7 @@ describe("保存するユーザー名とパスワード", () => {
   });
 
   test("同じものを保存しても、暗号化したものは毎回違う(IV を使い回さない)", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const v = await open(idb);
     const login = { username: "admin", password: "a" };
     await v.save("amt", "pc", login);
@@ -146,7 +156,7 @@ describe("保存するユーザー名とパスワード", () => {
   });
 
   test("ほかの先の中身を持ってきても開かない", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const v = await open(idb);
     await v.save("amt", "pc", { username: "admin", password: "a" });
     const [sealed] = await raw(idb, "logins");
@@ -167,7 +177,7 @@ describe("保存するユーザー名とパスワード", () => {
   });
 
   test("鍵が無くなったら読めない(例外にしない)。保存し直せる", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const v = await open(idb);
     await v.save("amt", "pc", { username: "admin", password: "a" });
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -188,7 +198,7 @@ describe("保存するユーザー名とパスワード", () => {
   });
 
   test("2 つのタブが同時に初めて保存しても、同じ鍵を使う", async () => {
-    const idb = new IDBFactory();
+    const idb = freshIndexedDB();
     const a = await open(idb);
     const b = await open(idb);
     await Promise.all([
@@ -204,7 +214,7 @@ describe("保存が使えない環境", () => {
   test("IndexedDB か WebCrypto が無ければ開かない", async () => {
     expect(await LoginVault.open({ subtle })).toBeUndefined();
     expect(
-      await LoginVault.open({ indexedDB: new IDBFactory() }),
+      await LoginVault.open({ indexedDB: freshIndexedDB() }),
     ).toBeUndefined();
     expect(await LoginVault.open({})).toBeUndefined();
   });
@@ -231,7 +241,17 @@ describe("保存が使えない環境", () => {
     ).toBeUndefined();
   });
 
-  test("bun には IndexedDB が無いので、既定では開かない", async () => {
-    expect(await LoginVault.open()).toBeUndefined();
+  test("IndexedDB が無ければ開かない", async () => {
+    expect(await LoginVault.open({ subtle })).toBeUndefined();
+  });
+
+  test("既定ではこのブラウザの IndexedDB と WebCrypto を使う", async () => {
+    const v = await LoginVault.open();
+    expect(v).toBeInstanceOf(LoginVault);
+    await v?.save("amt", "既定", { username: "u", password: "p" });
+    expect(await (await LoginVault.open())?.load("amt", "既定")).toEqual({
+      username: "u",
+      password: "p",
+    });
   });
 });

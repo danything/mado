@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "./testing.ts";
 
-import { MIN_SECOND_MS, TwoPress } from "./two-press";
+import { MIN_SECOND_MS, TwoPress } from "./two-press.ts";
 
 type Action = { key: string; label: string; once?: boolean };
 const ON: Action = { key: "on", label: "電源オン", once: true };

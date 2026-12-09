@@ -3,9 +3,9 @@
 // 「この端末に保存する」を選んでつながったときだけ、ユーザー名とパスワードをこのブラウザの中に暗号化して置く(saved-login.ts)。
 // 保存したものも mado のサーバーには送らない。
 
-import { AmtAuthError } from "./amt/client";
-import { AmtView } from "./amt/view";
-import { autoHide } from "./autohide";
+import { AmtAuthError } from "./amt/client.ts";
+import { AmtView } from "./amt/view.ts";
+import { autoHide } from "./autohide.ts";
 import {
   CERT_PINS,
   decide,
@@ -14,28 +14,28 @@ import {
   pin,
   serializePins,
   type Verdict,
-} from "./certpin";
-import { holdTab } from "./hold-tab";
-import { attachChannels, type Channels } from "./rdp/channels";
-import { RdpClient } from "./rdp/client";
-import { connect } from "./rdp/connect";
-import { LogonError } from "./rdp/credssp";
-import { type CertInfo, certInfo } from "./rdp/der";
-import { bindInput, Display, watchSize } from "./rdp/display";
-import { UPDATE } from "./rdp/fastpath";
-import { avcSupport, GfxClient } from "./rdp/gfx";
-import { CanvasGfxOps, WebCodecsAvc } from "./rdp/gfx-canvas";
-import * as input from "./rdp/input";
-import { createPool } from "./rdp/rfxpool";
+} from "./certpin.ts";
+import { holdTab } from "./hold-tab.ts";
+import { attachChannels, type Channels } from "./rdp/channels.ts";
+import { RdpClient } from "./rdp/client.ts";
+import { connect } from "./rdp/connect.ts";
+import { LogonError } from "./rdp/credssp.ts";
+import { type CertInfo, certInfo } from "./rdp/der.ts";
+import { bindInput, Display, watchSize } from "./rdp/display.ts";
+import { UPDATE } from "./rdp/fastpath.ts";
+import { avcSupport, GfxClient } from "./rdp/gfx.ts";
+import { CanvasGfxOps, WebCodecsAvc } from "./rdp/gfx-canvas.ts";
+import * as input from "./rdp/input.ts";
+import { createPool } from "./rdp/rfxpool.ts";
 import {
   parseRemembered,
   remember,
   type Remembered,
   usernameFor,
-} from "./remember";
-import { type LoginKind, LoginVault } from "./saved-login";
-import { watchStale } from "./stale";
-import { TalosView } from "./talos/view";
+} from "./remember.ts";
+import { type LoginKind, LoginVault } from "./saved-login.ts";
+import { watchStale } from "./stale.ts";
+import { TalosView } from "./talos/view.ts";
 
 /**
  * つなぐ先。rdp は Windows の PC、amt は Intel AMT(電源と SOL)、talos は Talos のダッシュボード(talosctl dashboard)。

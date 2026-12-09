@@ -1,11 +1,11 @@
 // 静的チャネルの drdynvc と cliprdr を RdpClient に結びつける。drdynvc の上には DisplayControl を載せ、GFX を使うときは GFX も、
 // 指で触れる端末ではタッチの入力(rdpei.ts)も載せる。
 
-import type { RdpClient } from "./client";
-import { Clipboard } from "./cliprdr";
-import { DISPLAYCONTROL, DisplayControl, DynamicChannels } from "./dvc";
-import { type GfxClient, GRAPHICS } from "./gfx";
-import { INPUT, TouchInput } from "./rdpei";
+import type { RdpClient } from "./client.ts";
+import { Clipboard } from "./cliprdr.ts";
+import { DISPLAYCONTROL, DisplayControl, DynamicChannels } from "./dvc.ts";
+import { type GfxClient, GRAPHICS } from "./gfx.ts";
+import { INPUT, TouchInput } from "./rdpei.ts";
 
 export type Channels = {
   displayControl: DisplayControl;

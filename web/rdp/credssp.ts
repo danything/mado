@@ -5,11 +5,11 @@
 //     pubKeyAuth [3] OCTET STRING OPTIONAL, errorCode [4] INTEGER OPTIONAL, clientNonce [5] OCTET STRING OPTIONAL }
 //   NegoData ::= SEQUENCE OF SEQUENCE { negoToken [0] OCTET STRING }
 
-import { concat, equal, utf16le } from "./bytes";
-import { random, sha256 } from "./crypto";
-import * as der from "./der";
-import { identity, Ntlm } from "./ntlm";
-import type { ByteStream } from "./stream";
+import { concat, equal, utf16le } from "./bytes.ts";
+import { random, sha256 } from "./crypto.ts";
+import * as der from "./der.ts";
+import { identity, Ntlm } from "./ntlm.ts";
+import type { ByteStream } from "./stream.ts";
 
 /** 受け取ってよい TSRequest の大きさの上限 */
 const MAX_PDU = 1 << 20;

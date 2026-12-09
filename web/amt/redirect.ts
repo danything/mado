@@ -11,9 +11,9 @@
 //   → 0x27 制御線                               ← 0x2A 端末の出力 / 0x29 制御線 / 0x2B 生存確認
 //   → 0x28 キー入力、0x2B 生存確認(2 秒ごと)
 
-import { concat, Reader, Writer } from "../rdp/bytes";
-import type { Transport } from "../rdp/stream";
-import { digestResponse, newCnonce } from "./digest";
+import { concat, Reader, Writer } from "../rdp/bytes.ts";
+import type { Transport } from "../rdp/stream.ts";
+import { digestResponse, newCnonce } from "./digest.ts";
 
 export const MSG = {
   startRedirection: 0x10,

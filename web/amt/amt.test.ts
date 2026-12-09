@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
 import {
   FAKE,
@@ -7,16 +7,16 @@ import {
   pipe,
   serveIder,
   serveRedirect,
-} from "./amt.fixture";
-import { AmtAuthError, LoginRequired, WsmanClient } from "./client";
+} from "./amt.fixture.ts";
+import { AmtAuthError, LoginRequired, WsmanClient } from "./client.ts";
 import {
   authorization,
   digestResponse,
   md5hex,
   parseChallenge,
   parseDigestParams,
-} from "./digest";
-import { IderSession } from "./ider";
+} from "./digest.ts";
+import { IderSession } from "./ider.ts";
 import {
   AUTH,
   digestAnswer,
@@ -24,8 +24,8 @@ import {
   MSG,
   RedirectAuthError,
   SolSession,
-} from "./redirect";
-import { explainRedirectError, POWER_ACTIONS, powerButtons } from "./view";
+} from "./redirect.ts";
+import { explainRedirectError, POWER_ACTIONS, powerButtons } from "./view.ts";
 import {
   bootSettingFields,
   clearBootOrder,
@@ -41,7 +41,7 @@ import {
   requestPowerStateChange,
   RESOURCE,
   setBootConfigRole,
-} from "./wsman";
+} from "./wsman.ts";
 
 describe("Digest", () => {
   test("MD5 の既知の値", () => {

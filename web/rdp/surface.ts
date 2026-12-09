@@ -5,8 +5,8 @@
 // 同じ左上にある古いもの(RemoteFX のタイルや旧ビットマップ)は、新しいものが描く範囲にすっぽり入るときに限って復号しない。
 // 旧ビットマップも同じ列に載せて、受けた順に描く。Windows は RemoteFX を使わないとき planar などで送ってくる。
 
-import { bgraToRgba, type BitmapRect } from "./bitmap";
-import { Reader } from "./bytes";
+import { bgraToRgba, type BitmapRect } from "./bitmap.ts";
+import { Reader } from "./bytes.ts";
 import {
   cutTile,
   decodeTile,
@@ -14,8 +14,8 @@ import {
   type RawTile,
   type Rect,
   TILE,
-} from "./rfx";
-import { type DecodeJob, decodeJob, SyncPool, type TilePool } from "./rfxpool";
+} from "./rfx.ts";
+import { type DecodeJob, decodeJob, SyncPool, type TilePool } from "./rfxpool.ts";
 
 const CMD_SET_SURFACE_BITS = 0x0001;
 const CMD_FRAME_MARKER = 0x0004;

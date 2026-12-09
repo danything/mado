@@ -1,8 +1,8 @@
 // MCS([T.125])と GCC([T.124])。Connect Initial / Response は BER、そのあとの PDU は PER。
 // データブロックは [MS-RDPBCGR] 2.2.1.3〜2.2.1.4、そのあとの PDU は 2.2.1.5〜2.2.1.16 にある。
 
-import { Reader, Writer } from "./bytes";
-import * as der from "./der";
+import { Reader, Writer } from "./bytes.ts";
+import * as der from "./der.ts";
 
 /** MCS のユーザー ID とチャネル ID は、PER では 1001 を引いた値で運ぶ */
 const BASE = 1001;

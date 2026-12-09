@@ -1,9 +1,9 @@
 // NSCodec の試験。ClearCodec のサブコーデック 1 として来る。試験側の符号化器での往復と、Windows の実データを確かめる。
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { Writer } from "./bytes";
-import { nscodec, nscRle } from "./clearcodec";
+import { Writer } from "./bytes.ts";
+import { nscodec, nscRle } from "./clearcodec.ts";
 
 /** 試験用の面の RLE。復号器と対になる形で、最後の 4 バイトはそのまま置く */
 function rleEncode(plane: Uint8Array): Uint8Array {

@@ -9,9 +9,9 @@
 // 変えたところ: CD-ROM だけにした(フロッピーは無い)、書き込みはすべて断る、読み出しは 1 つずつ順に返す、
 // 終わりの応答は「正常」と「SCSI のエラー(sense)」の 2 つに分けた。
 
-import { concat, Writer } from "../rdp/bytes";
-import type { Transport } from "../rdp/stream";
-import { type AuthOptions, openRedirection } from "./redirect";
+import { concat, Writer } from "../rdp/bytes.ts";
+import type { Transport } from "../rdp/stream.ts";
+import { type AuthOptions, openRedirection } from "./redirect.ts";
 
 /** IDE-R のメッセージ(先頭の 1 バイト) */
 export const IDER = {

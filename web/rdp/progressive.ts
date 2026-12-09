@@ -5,7 +5,7 @@
 // RLGR と色変換は RemoteFX(rfx.ts)と同じ。逆 DWT には、帯を 33 / 31 などに分ける「外挿」の形(RFX_DWT_REDUCE_EXTRAPOLATE)がある。
 // C の整数の割り算や INT16 のあふれといった細かいところは、FreeRDP の progressive.c に合わせる。
 
-import { Reader } from "./bytes";
+import { Reader } from "./bytes.ts";
 import {
   BANDS,
   cutTile,
@@ -16,7 +16,7 @@ import {
   TILE,
   type TilePart,
   yccToRgba,
-} from "./rfx";
+} from "./rfx.ts";
 
 const WBT_SYNC = 0xccc0;
 const WBT_FRAME_BEGIN = 0xccc1;

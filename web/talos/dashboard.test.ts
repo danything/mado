@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
 import {
   DashboardSession,
@@ -11,7 +11,7 @@ import {
   resizeMessage,
   TALOS_POWER,
   type TalosPowerAction,
-} from "./dashboard";
+} from "./dashboard.ts";
 
 /** 偽の WebSocket。送ったものを sent に溜め、fire で出来事を起こす */
 class FakeSocket implements DashSocket {

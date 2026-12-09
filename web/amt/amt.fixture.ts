@@ -1,10 +1,10 @@
 // 試験用の偽の Intel AMT。WS-Man(Digest、列挙、電源の操作)と、リダイレクト(Digest、SOL)の最低限だけを話す。
 // bun test と tools/amt-e2e で使う。本物の AMT の返事の形は Intel の AMT SDK と UI Toolkit に合わせた。
 
-import { concat, Reader, Writer } from "../rdp/bytes";
-import { StreamClosed, type Transport } from "../rdp/stream";
-import { digestResponse, parseDigestParams } from "./digest";
-import { AUTH, MSG, REDIRECT_URI } from "./redirect";
+import { concat, Reader, Writer } from "../rdp/bytes.ts";
+import { StreamClosed, type Transport } from "../rdp/stream.ts";
+import { digestResponse, parseDigestParams } from "./digest.ts";
+import { AUTH, MSG, REDIRECT_URI } from "./redirect.ts";
 
 export const FAKE = {
   username: "admin",

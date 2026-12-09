@@ -1,6 +1,6 @@
 // NTLM に要る暗号。WebCrypto に無い MD4、MD5、RC4、HMAC-MD5 はここで実装する。SHA-256 と乱数は WebCrypto を薄く包む。
 
-import { concat } from "./bytes";
+import { concat } from "./bytes.ts";
 
 function rotl(x: number, n: number): number {
   return (x << n) | (x >>> (32 - n));

@@ -1,9 +1,9 @@
 // 入力の符号化の試験。
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { hex } from "./bytes";
-import * as input from "./input";
+import { hex } from "./bytes.ts";
+import * as input from "./input.ts";
 
 describe("キーボード", () => {
   test("押す・離す", () => {

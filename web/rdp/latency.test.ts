@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { FrameLatency, gfxTimestampMs } from "./latency";
+import { FrameLatency, gfxTimestampMs } from "./latency.ts";
 
 describe("フレームの遅れ", () => {
   test("GFX の時刻(ms・秒・分・時)", () => {

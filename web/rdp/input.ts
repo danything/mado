@@ -1,6 +1,6 @@
 // 入力([MS-RDPBCGR] 2.2.8.1.2 Fast-Path Input)。KeyboardEvent.code からのスキャンコード、マウス、同期を作る。
 
-import { concat, Writer } from "./bytes";
+import { concat, Writer } from "./bytes.ts";
 
 /** eventHeader は 上位 3 ビットが種類、下位 5 ビットがフラグ */
 const EVENT = {

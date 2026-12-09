@@ -1,18 +1,18 @@
 // ポインタの復号と、セッションのループの試験。ループは偽の通信路で動かす。
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { concat, fromHex, Reader, Writer } from "./bytes";
-import { RdpClient, type Screen } from "./client";
-import type { Session } from "./connect";
-import { UPDATE } from "./fastpath";
-import * as mcs from "./mcs";
-import * as pdu from "./pdu";
-import * as pointer from "./pointer";
-import { REAL_TILE, rfxStream, rlgrEncode } from "./rfx.fixture";
-import { type DecodeJob, decodeJob, type TilePool } from "./rfxpool";
-import { StreamClosed, type Transport } from "./stream";
-import * as x224 from "./x224";
+import { concat, fromHex, Reader, Writer } from "./bytes.ts";
+import { RdpClient, type Screen } from "./client.ts";
+import type { Session } from "./connect.ts";
+import { UPDATE } from "./fastpath.ts";
+import * as mcs from "./mcs.ts";
+import * as pdu from "./pdu.ts";
+import * as pointer from "./pointer.ts";
+import { REAL_TILE, rfxStream, rlgrEncode } from "./rfx.fixture.ts";
+import { type DecodeJob, decodeJob, type TilePool } from "./rfxpool.ts";
+import { StreamClosed, type Transport } from "./stream.ts";
+import * as x224 from "./x224.ts";
 
 describe("ポインタ", () => {
   test("24bpp: 下の行から、BGR、AND マスクが 1 で黒は透明", () => {

@@ -1,15 +1,27 @@
 {
+  // 画面 (web/) の TypeScript。TypeScript 7 の tsc で型を確かめ、ファイルごとの ES モジュールを書き出す (web/web.targets)。
+  // これは試験も入れた全部 (tests/web が書き出してブラウザで動かす)。exe に入れるものは web/tsconfig.build.json
   "compilerOptions": {
     "target": "ESNext",
-    "module": "Preserve",
+    "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "types": ["bun"],
+    "types": [],
     "strict": true,
-    "noEmit": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "allowImportingTsExtensions": true
+    // import は ./x.ts と書き、書き出すときに ./x.js に直す
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "noEmitOnError": true,
+    "removeComments": true,
+    "newLine": "lf",
+    "rootDir": "web",
+    // xterm.js の型は web/web.targets が取った tarball の中のもの。ブラウザでは index.html の import map が vendor/ を指す
+    "paths": {
+      "@xterm/xterm": ["./obj/vendor/xterm/package/typings/xterm.d.ts"],
+      "@xterm/addon-fit": ["./obj/vendor/addon-fit/package/typings/addon-fit.d.ts"]
+    }
   },
   "include": ["web"]
 }

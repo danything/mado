@@ -1,10 +1,10 @@
 // WebCodecsAvc の試験。VideoDecoder と EncodedVideoChunk は偽物で、復号器は返事をしない。
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "../testing.ts";
 
-import { concat, fromHex } from "./bytes";
-import type { Display } from "./display";
-import { CanvasGfxOps, WebCodecsAvc } from "./gfx-canvas";
+import { concat, fromHex } from "./bytes.ts";
+import type { Display } from "./display.ts";
+import { CanvasGfxOps, WebCodecsAvc } from "./gfx-canvas.ts";
 
 const SPS = fromHex("000000016764001facd9");
 const IDR = fromHex("0000000165888400");
@@ -82,14 +82,22 @@ describe("CanvasGfxOps の AVC444", () => {
     expect(tried).toBe(1);
   });
 
-  test("試験の環境(canvas が無い)では、そのまま CPU になる", () => {
+  test("canvas が無ければ、そのまま CPU になる", () => {
+    // ブラウザで動かすので、OffscreenCanvas を消し、document.createElement も canvas を返さないようにする
+    const saved = g.OffscreenCanvas;
+    const create = spyOn(document, "createElement").mockImplementation(
+      () => undefined as never,
+    );
     const ops = new CanvasGfxOps({} as Display);
     const warn = console.warn;
     console.warn = () => {};
     try {
+      g.OffscreenCanvas = undefined;
       expect(ops.yuv444(1, 16, 16)).toBeUndefined();
     } finally {
       console.warn = warn;
+      g.OffscreenCanvas = saved;
+      create.mockRestore();
     }
   });
 });

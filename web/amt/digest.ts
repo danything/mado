@@ -1,8 +1,8 @@
 // HTTP Digest 認証(RFC 7616 の MD5、qop=auth)。Intel AMT の WS-Man とリダイレクト(SOL)が使う。
 // AMT のパスワードはブラウザの中だけで使い、mado には計算した応答しか送らない。MD5 は WebCrypto に無いので rdp/crypto.ts のものを使う。
 
-import { hex } from "../rdp/bytes";
-import { md5, random } from "../rdp/crypto";
+import { hex } from "../rdp/bytes.ts";
+import { md5, random } from "../rdp/crypto.ts";
 
 const utf8 = new TextEncoder();
 

@@ -1,12 +1,12 @@
 // バルク圧縮(MPPC)の伸長の試験。FreeRDP の試験のデータと、文字と一致だけを使う簡単な符号化器で作ったデータを使う。
 // Fast-Path、Share Data、静的チャネル、つなぐ途中の readIo でも伸長されることを見る。
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { concat, fromHex, hex, Writer } from "./bytes";
-import { readIo } from "./connect";
-import { Reassembler } from "./fastpath";
-import * as mcs from "./mcs";
+import { concat, fromHex, hex, Writer } from "./bytes.ts";
+import { readIo } from "./connect.ts";
+import { Reassembler } from "./fastpath.ts";
+import * as mcs from "./mcs.ts";
 import {
   Bulk,
   Mppc,
@@ -14,18 +14,18 @@ import {
   PACKET_COMPR_TYPE_64K,
   PACKET_COMPRESSED,
   PACKET_FLUSHED,
-} from "./mppc";
+} from "./mppc.ts";
 import {
   BELLS4,
   BELLS5,
   COMPRESSED,
   ISLAND5,
   UNCOMPRESSED,
-} from "./mppc.fixture";
-import * as pdu from "./pdu";
-import { StreamClosed, type Transport } from "./stream";
-import { ChannelAssembler } from "./vchannel";
-import * as x224 from "./x224";
+} from "./mppc.fixture.ts";
+import * as pdu from "./pdu.ts";
+import { StreamClosed, type Transport } from "./stream.ts";
+import { ChannelAssembler } from "./vchannel.ts";
+import * as x224 from "./x224.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
 const str = (b: Uint8Array) => new TextDecoder().decode(b);

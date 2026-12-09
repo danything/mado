@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "./testing.ts";
 
-import { parseRemembered, remember, usernameFor } from "./remember";
+import { parseRemembered, remember, usernameFor } from "./remember.ts";
 
 describe("つなぐ前の画面で覚えるもの", () => {
   test("つなぐ先ごとにユーザー名を覚える", () => {

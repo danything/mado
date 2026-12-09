@@ -3,7 +3,7 @@
 // 割り込んだ相手がいても、CredSSP はその相手の証明書に結びついて進み、NTLM のやりとりを渡してしまう。
 // それを防ぐため、はじめてつなぐ先では証明書の指紋を見せて利用者に決めてもらい、次からは覚えた指紋と比べる。
 
-import { sha256 } from "./rdp/crypto";
+import { sha256 } from "./rdp/crypto.ts";
 
 /** localStorage の名前。中身は つなぐ先 → SHA-256 の指紋 */
 export const CERT_PINS = "mado:certs";

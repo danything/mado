@@ -1,6 +1,6 @@
 // GFX のブラウザ側。面を canvas に持ち、フレームの終わりに変わったところを画面(Display)へ写す。H.264 は WebCodecs の VideoDecoder。
 
-import type { Display } from "./display";
+import type { Display } from "./display.ts";
 import {
   type AvcDecoder,
   clipRect,
@@ -8,13 +8,13 @@ import {
   type GfxOps,
   type Rect,
   type VideoFrameLike,
-} from "./gfx";
+} from "./gfx.ts";
 import {
   videoFrameYuv,
   type Yuv420,
   Yuv444Gl,
   type Yuv444Target,
-} from "./yuv444";
+} from "./yuv444.ts";
 
 type Canvas2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 

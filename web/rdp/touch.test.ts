@@ -1,8 +1,8 @@
 // 指の操作の状態機械の試験。DOM を使わない
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "../testing.ts";
 
-import { DRAG_SLOP_PX, SCROLL_GAIN, TouchGestures } from "./touch";
+import { DRAG_SLOP_PX, SCROLL_GAIN, TouchGestures } from "./touch.ts";
 
 describe("1 本指", () => {
   test("動かさずに離すと、その位置でクリック", () => {

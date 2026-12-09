@@ -1,7 +1,7 @@
 // TPKT と X.224([MS-RDPBCGR] 2.2.1)。接続要求と接続確認、TPKT / Fast-Path の PDU の切り出し。
 
-import { concat, Reader, Writer } from "./bytes";
-import type { ByteStream } from "./stream";
+import { concat, Reader, Writer } from "./bytes.ts";
+import type { ByteStream } from "./stream.ts";
 
 export const PROTOCOL = {
   RDP: 0,

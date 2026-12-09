@@ -1,16 +1,16 @@
 // AVC444 の YUV444 の組み立ての試験。仕様([MS-RDPEGFX] 3.3.8.3)どおりに 4:4:4 の絵を主の絵と補助の絵へ分ける素直な符号化と、
 // 1 画素ずつ書いた素直な復元とで、Yuv444(v1 / v2)を確かめる。
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "../testing.ts";
 
-import { clampRects, type Rect } from "./gfx";
+import { clampRects, type Rect } from "./gfx.ts";
 import {
   videoFrameYuv,
   type Yuv420,
   Yuv444,
   Yuv444Gl,
   Yuv444GlRef,
-} from "./yuv444";
+} from "./yuv444.ts";
 
 /** 決まった並びの乱数 */
 function rng(seed: number): () => number {
@@ -471,6 +471,10 @@ describe("Yuv444Gl", () => {
 
   test("canvas も WebGL2 も無ければ undefined。理由を 1 回だけ出す", () => {
     const saved = g.OffscreenCanvas;
+    // ブラウザで動かすので、OffscreenCanvas を消し、document.createElement も canvas を返さないようにする
+    const create = spyOn(document, "createElement").mockImplementation(
+      () => undefined as never,
+    );
     try {
       g.OffscreenCanvas = undefined;
       const logs: string[] = [];
@@ -478,6 +482,7 @@ describe("Yuv444Gl", () => {
       expect(logs.length).toBe(1);
     } finally {
       g.OffscreenCanvas = saved;
+      create.mockRestore();
     }
   });
 
