@@ -95,6 +95,11 @@ public class WebAssetsTests
         foreach (var path in new[] { "/index.html", "/style.css", "/app.js", "/rdp/rfxpool.js", "/rdp/rfx.worker.js", "/vendor/xterm.mjs", "/vendor/addon-fit.mjs", "/vendor/xterm.css", "/vendor/blades.min.css" })
             await Assert.That(files.ContainsKey(path)).IsTrue().Because(path);
         // 試験は入れない
+        // 書き出したモジュールは index.html で先に読ませる(Worker のものは入れない)
+        var index = Encoding.UTF8.GetString(files["/index.html"].Body);
+        await Assert.That(index).Contains("<link rel=\"modulepreload\" href=\"./rdp/rfxpool.js\" />");
+        await Assert.That(index).DoesNotContain("rfx.worker.js");
+        await Assert.That(index).DoesNotContain("<!-- modulepreload -->");
         await Assert.That(files.Keys.Any(k => k.Contains(".test.") || k.Contains(".fixture."))).IsFalse();
         // 文字のものはビルドで縮めたものも入っている
         var app = files["/app.js"];

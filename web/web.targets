@@ -191,7 +191,7 @@
     <_WebSource Include="$(_WebRoot)**/*.ts;$(_WebRoot)index.html;$(_WebRoot)style.css;$(_WebRoot)**/tsconfig*.json;$(_RepoRoot)tsconfig.json" />
   </ItemGroup>
 
-  <Target Name="CompileWeb" DependsOnTargets="FetchWebBuildTools" Inputs="@(_WebSource);$(MSBuildThisFileFullPath);$(_TscDir)verified" Outputs="$(WebOutDir).stamp">
+  <Target Name="CompileWeb" DependsOnTargets="FetchWebBuildTools" Inputs="@(_WebSource);$(MSBuildThisFileFullPath);$(_TscDir)verified;$(_XtermDir)verified;$(_XtermAddonFitDir)verified;$(_BladesDir)verified" Outputs="$(WebOutDir).stamp">
     <Error Condition="'$(WebOutDir)' == '' Or '$(WebTsConfig)' == ''" Text="WebOutDir と WebTsConfig を決めてから読む" />
     <RemoveDir Directories="$(WebOutDir)" />
     <Exec Command="&quot;$(_TscPath)&quot; -p &quot;$(WebTsConfig)&quot; --outDir &quot;$(WebOutDir)&quot; --pretty false" />
@@ -201,6 +201,15 @@
       <_WebAsset Include="$(_BladesDir)package/css/blades.min.css" Dest="vendor/" />
     </ItemGroup>
     <Copy Condition="'$(WebCopyAssets)' == 'true'" SourceFiles="@(_WebAsset)" DestinationFiles="@(_WebAsset->'$(WebOutDir)%(Dest)%(Filename)%(Extension)')" />
+    <!--
+      束ねないので、import を 1 段ずつたどると往復が重なる。書き出したモジュールを全部 index.html の modulepreload に並べ、
+      はじめに一度に取らせる。Worker だけが使う rfx.worker.js と、開くときに読む xterm.js(vendor/)は入れない
+    -->
+    <ItemGroup Condition="'$(WebCopyAssets)' == 'true'">
+      <_WebModule Include="$(WebOutDir)**/*.js" Exclude="$(WebOutDir)rdp/rfx.worker.js" />
+    </ItemGroup>
+    <WebModulePreload Condition="'$(WebCopyAssets)' == 'true'" Index="$(WebOutDir)index.html" Modules="@(_WebModule)" />
+
     <ItemGroup Condition="'$(WebCompress)' == 'true'">
       <_WebText Include="$(WebOutDir)**/*.js;$(WebOutDir)**/*.mjs;$(WebOutDir)**/*.css;$(WebOutDir)**/*.html" />
     </ItemGroup>
@@ -212,6 +221,32 @@
     束ねも縮めもしないので、文字のファイルは Brotli (11) と gzip で縮めたものを隣に置く (x.js.br と x.js.gz)。縮めて小さくならなければ置かない。
     配る側 (server/WebAssets.cs) は Accept-Encoding を見てどれかを返す。起動のときに縮めると遅いのでビルドでやる
   -->
+  <!-- index.html の <!- - modulepreload - -> の行を、Modules の modulepreload に置き換える(道は index.html からの相対) -->
+  <UsingTask TaskName="WebModulePreload" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Index ParameterType="System.String" Required="true" />
+      <Modules ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        const string mark = "<!-- modulepreload -->";
+        var html = File.ReadAllText(Index);
+        var at = html.IndexOf(mark, StringComparison.Ordinal);
+        if (at < 0) { Log.LogError(Index + " に " + mark + " が無い"); return false; }
+        var lineStart = html.LastIndexOf('\n', at) + 1;
+        var indent = html.Substring(lineStart, at - lineStart);
+        var root = Path.GetDirectoryName(Path.GetFullPath(Index));
+        var links = Modules
+          .Select(m => m.GetMetadata("FullPath").Substring(root.Length).TrimStart('/', '\\').Replace('\\', '/'))
+          .OrderBy(p => p, StringComparer.Ordinal)
+          .Select(p => "<link rel=\"modulepreload\" href=\"./" + p + "\" />");
+        File.WriteAllText(Index, html.Substring(0, at) + string.Join("\n" + indent, links) + html.Substring(at + mark.Length));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
   <UsingTask TaskName="WebPrecompress" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />

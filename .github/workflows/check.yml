@@ -52,6 +52,8 @@ jobs:
             obj/vendor
           key: package-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets') }}-wix5.0.2
           restore-keys: package-${{ runner.os }}-
+      # oxlint と oxfmt の Windows の zip を取って sha256 を確かめ、System32 の tar で開けること(lint そのものは check で回す)
+      - run: dotnet msbuild server/Mado.csproj -t:FetchWebLintTools -nologo
       # Windows でも試験を回す(CNG など、Linux と違うところで落ちることがある)
       - run: dotnet run --project tests/Mado.Tests.csproj
       - run: dotnet publish server/Mado.csproj -c Release -r win-x64 -o publish

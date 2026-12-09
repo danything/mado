@@ -174,7 +174,7 @@ class AssertionError extends Error {}
 
 /** expect.objectContaining のような、値の一部だけを見るもの */
 abstract class Asymmetric {
-  abstract match(actual: unknown): boolean;
+  abstract asymmetricMatch(actual: unknown): boolean;
   abstract toString(): string;
 }
 
@@ -182,7 +182,7 @@ class ObjectContaining extends Asymmetric {
   constructor(private readonly expected: Record<string, unknown>) {
     super();
   }
-  match(actual: unknown): boolean {
+  asymmetricMatch(actual: unknown): boolean {
     if (typeof actual !== "object" || actual === null) return false;
     const a = actual as Record<string, unknown>;
     return Object.keys(this.expected).every(
@@ -198,8 +198,8 @@ const tag = (v: unknown) => Object.prototype.toString.call(v);
 
 /** bun と jest の toEqual と同じ考え: 値が undefined のプロパティは無いのと同じ。クラスは比べない(型付き配列などの種類は比べる) */
 export function equals(a: unknown, b: unknown): boolean {
-  if (b instanceof Asymmetric) return b.match(a);
-  if (a instanceof Asymmetric) return a.match(b);
+  if (b instanceof Asymmetric) return b.asymmetricMatch(a);
+  if (a instanceof Asymmetric) return a.asymmetricMatch(b);
   if (Object.is(a, b)) return true;
   if (
     typeof a !== "object" ||
@@ -255,7 +255,7 @@ export function equals(a: unknown, b: unknown): boolean {
 
 /** toMatchObject: expected にあるものだけを比べる。配列は長さも比べる */
 function matchesObject(actual: unknown, expected: unknown): boolean {
-  if (expected instanceof Asymmetric) return expected.match(actual);
+  if (expected instanceof Asymmetric) return expected.asymmetricMatch(actual);
   if (
     typeof expected !== "object" ||
     expected === null ||
