@@ -502,6 +502,44 @@ public class TalosTests
 
     [Test]
     [RunOn(OS.Linux)]
+    public async Task pty_の子には_mado_の環境変数を渡さない()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        Environment.SetEnvironmentVariable("MADO_PTY_TEST_SECRET", "leak");
+        try
+        {
+            await using var pty = PosixPty.Start("/bin/sh", ["-c", "echo \"secret:[$MADO_PTY_TEST_SECRET] path:[$PATH]\""], 80, 24);
+            var text = await ReadToEnd(pty);
+            await Assert.That(text).Contains("secret:[]");
+            await Assert.That(text).DoesNotContain("path:[]");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MADO_PTY_TEST_SECRET", null);
+        }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task pty_は子が入力を読まなくても書き込みで止まらず_取り消せる()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await using var pty = PosixPty.Start("/bin/sh", ["-c", "sleep 60"], 80, 24);
+        // 端末の入力の溜め(4KB ほど)より大きく書く。Linux は溢れた分を捨てて返すことが多いが、溜めが埋まって待つときも
+        // ct で 1 秒で抜ける。どちらでも 1 秒ほどで戻る(塞がって戻らないのは失敗)
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        var big = new byte[256 * 1024];
+        Array.Fill(big, (byte)'a');
+        var write = Task.Run(async () =>
+        {
+            try { await pty.WriteAsync(big, cts.Token); }
+            catch (OperationCanceledException) { }
+        });
+        await Assert.That(await Task.WhenAny(write, Task.Delay(TimeSpan.FromSeconds(5)))).IsSameReferenceAs(write);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
     public async Task Linux_では平文の_talosconfig_の場所をそのまま_talosctl_に渡す()
     {
         if (!OperatingSystem.IsLinux()) return;

@@ -37,10 +37,18 @@ internal sealed partial class PosixPty : ITerminal
         _reader = Task.Factory.StartNew(ReadLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
-    /// <summary>exe を args で動かす(シェルは通さない)。環境変数は mado のものを継ぎ、TERM は xterm-256color にする(画面の xterm.js)</summary>
+    /// <summary>
+    /// 子に継ぐ環境変数。mado の環境変数(設定や秘密が入りうる)は渡さず、動くのに要るものだけにする。
+    /// 子の出力は利用者の画面に流れるので、子から見えるものを増やさない
+    /// </summary>
+    static readonly string[] InheritedEnv = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ"];
+
+    /// <summary>exe を args で動かす(シェルは通さない)。環境変数は InheritedEnv だけを継ぎ、TERM は xterm-256color にする(画面の xterm.js)</summary>
     public static unsafe PosixPty Start(string exe, IReadOnlyList<string> args, int cols, int rows)
     {
-        var master = posix_openpt(ORdwr | ONoctty | OCloexec);
+        // 親側は O_NONBLOCK(glibc の posix_openpt は flags を /dev/ptmx の open にそのまま渡す)。
+        // 読みは poll で待って閉じるときに抜けられるように、書きは子が読まなくても止まらないようにする
+        var master = posix_openpt(ORdwr | ONoctty | OCloexec | ONonblock);
         if (master < 0) throw Error("posix_openpt");
         var spawned = false;
         var strings = new List<nint>();
@@ -79,8 +87,8 @@ internal sealed partial class PosixPty : ITerminal
             argv[0] = Utf8(exe);
             for (var i = 0; i < args.Count; i++) argv[i + 1] = Utf8(args[i]);
             var env = new List<nint>();
-            foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
-                if ((string)e.Key != "TERM") env.Add(Utf8($"{e.Key}={e.Value}"));
+            foreach (var k in InheritedEnv)
+                if (Environment.GetEnvironmentVariable(k) is { } v) env.Add(Utf8($"{k}={v}"));
             env.Add(Utf8("TERM=xterm-256color"));
             env.Add(0);
             var envp = env.ToArray();
@@ -111,8 +119,13 @@ internal sealed partial class PosixPty : ITerminal
         var b = new byte[16 * 1024];
         try
         {
-            while (true)
+            // 閉じる(DisposeAsync)と 200ms のうちに抜ける。抜けるまで _master は閉じない(番号が使い回されて別の口を読まないように)
+            while (Volatile.Read(ref _disposed) == 0)
             {
+                var pfd = new PollFd { Fd = _master, Events = Pollin };
+                var ready = poll(&pfd, 1, 200);
+                if (ready < 0 && Marshal.GetLastPInvokeError() != Eintr) break;
+                if (ready <= 0) continue;
                 nint n;
                 fixed (byte* p = b) n = read(_master, p, b.Length);
                 if (n > 0)
@@ -120,8 +133,8 @@ internal sealed partial class PosixPty : ITerminal
                     _out.Writer.TryWrite(b[..(int)n]);
                     continue;
                 }
-                // 0 か EIO(子側の口が全部閉じた)で終わり。EINTR だけは読み直す
-                if (n < 0 && Marshal.GetLastPInvokeError() == Eintr) continue;
+                // 0 か EIO(子側の口が全部閉じた)で終わり。EINTR と EAGAIN は待ち直す
+                if (n < 0 && Marshal.GetLastPInvokeError() is Eintr or Eagain) continue;
                 break;
             }
         }
@@ -158,28 +171,33 @@ internal sealed partial class PosixPty : ITerminal
         return n;
     }
 
-    public ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
+    public async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
     {
-        // pty への書き込みは端末の入力の溜めに入るだけで、ふつうはすぐ返る
-        unsafe
+        // pty への書き込みは端末の入力の溜めに入るだけで、ふつうはすぐ返る。
+        // 子が読まずに溜めが埋まったら(EAGAIN)少し待って書き直す。スレッドは塞がず、ct で止められる
+        while (!data.IsEmpty)
         {
-            using var pin = data.Pin();
-            var p = (byte*)pin.Pointer;
-            var left = data.Length;
-            while (left > 0)
-            {
-                ct.ThrowIfCancellationRequested();
-                var n = write(_master, p, left);
-                if (n < 0)
-                {
-                    if (Marshal.GetLastPInvokeError() == Eintr) continue;
-                    throw new IOException($"write: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}");
-                }
-                p += n;
-                left -= (int)n;
-            }
+            ct.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(PosixPty));
+            var n = WriteSome(data.Span);
+            if (n > 0) data = data[(int)n..];
+            else await Task.Delay(10, ct);
         }
-        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>書けたバイト数。溜めが埋まっていれば 0</summary>
+    unsafe nint WriteSome(ReadOnlySpan<byte> data)
+    {
+        while (true)
+        {
+            nint n;
+            fixed (byte* p = data) n = write(_master, p, data.Length);
+            if (n >= 0) return n;
+            var e = Marshal.GetLastPInvokeError();
+            if (e == Eintr) continue;
+            if (e == Eagain) return 0;
+            throw new IOException($"write: {Marshal.GetPInvokeErrorMessage(e)}");
+        }
     }
 
     public unsafe void Resize(int cols, int rows)
@@ -193,17 +211,26 @@ internal sealed partial class PosixPty : ITerminal
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        // セッションを作ったので、プロセスグループの番号は子のプロセス ID と同じ。孫ごと止める
-        if (ExitCode is null) kill(-ProcessId, Sigkill);
+        // セッションを作ったので、プロセスグループの番号は子のプロセス ID と同じ。孫ごと止める。
+        // 子が先に終わっていても、孫が残っていればグループは残り、その番号は使い回されない。誰もいなければ ESRCH で何もしない
+        kill(-ProcessId, Sigkill);
         await Settle(_exited);
-        await Settle(_reader);
-        close(_master);
+        // 読みのスレッドが抜けてから閉じる(抜けないまま閉じると、番号が使い回されたときに別の口を読む)。抜けなければ閉じずに残す
+        if (await Settle(_reader)) close(_master);
     }
 
-    static async Task Settle(Task t)
+    /// <summary>終わるまで 5 秒待つ。終わったら true</summary>
+    static async Task<bool> Settle(Task t)
     {
-        try { await t.WaitAsync(TimeSpan.FromSeconds(5)); }
-        catch (TimeoutException) { }
+        try
+        {
+            await t.WaitAsync(TimeSpan.FromSeconds(5));
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     static void Check(int r, string what)
@@ -216,8 +243,9 @@ internal sealed partial class PosixPty : ITerminal
 
     // ---- libc(Linux の x64 / arm64 の glibc)----
 
-    const int ORdwr = 0x2, ONoctty = 0x100, OCloexec = 0x80000;
-    const int Eintr = 4;
+    const int ORdwr = 0x2, ONoctty = 0x100, ONonblock = 0x800, OCloexec = 0x80000;
+    const int Eintr = 4, Eagain = 11;
+    const short Pollin = 0x1;
     const int Sigkill = 9;
     const ulong Tiocswinsz = 0x5414;
     const int PosixSpawnSetsigdef = 0x04, PosixSpawnSetsigmask = 0x08, PosixSpawnSetsid = 0x80;
@@ -229,6 +257,16 @@ internal sealed partial class PosixPty : ITerminal
     {
         public ushort Rows, Cols, XPixel, YPixel;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PollFd
+    {
+        public int Fd;
+        public short Events, Revents;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial int poll(PollFd* fds, nuint nfds, int timeout);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int posix_openpt(int flags);
