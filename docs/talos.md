@@ -66,7 +66,9 @@ v0.13 までの mado は `"type": "talos"` を知らず、起動のときに止�
 - 擬似端末は ConPTY(`CreatePseudoConsole`)を P/Invoke(`LibraryImport`。Native AOT で動く)で直接呼ぶ(`server/ConPty.cs`)。
   talosctl は「閉じたら中を全部止める」ジョブに入れてから動かすので、mado が落ちても talosctl は残らない。`<talosconfig>` は名前付きパイプ(下の「鍵の扱い」)
 - Linux では pty(`posix_openpt`)を開き、talosctl を `posix_spawn` で動かす(`server/PosixPty.cs`。fork はしない)。子は新しいセッションを作って pty を制御端末にする(talosctl dashboard は `/dev/tty` を開く)。
-  閉じるときはプロセスグループごと SIGKILL で止める。`<talosconfig>` は設定に書いたファイルの場所そのもの
+  閉じるときはプロセスグループごと SIGKILL で止める。`<talosconfig>` は設定に書いたファイルの場所そのもの。
+  環境変数は mado のものを全部は渡さず、`PATH`・`HOME`・`TMPDIR`・言語と時刻、証明書の場所(`SSL_CERT_FILE` / `SSL_CERT_DIR`)、
+  プロキシ(`HTTPS_PROXY` / `NO_PROXY` など)だけを渡す。`TERM` は `xterm-256color`
 - 同時に動かすのは 4 つまで。開いている間は接続として数え、その間は自動更新しない
 - 電源の操作は `POST /api/talos/<名前>/shutdown` と `/reboot`。WS-Man の中継と同じく、Origin(別のサイトのページからの POST を受けない)とログイン(Cookie)を確かめ、talos の先だけを受ける。操作の名前はこの 2 つのほかは 404。
   動かすコマンドはいつも `talosctl --talosconfig <talosconfig> --nodes <node> --endpoints <endpoints> shutdown|reboot --wait=false`(`TalosCommand.PowerArguments`)で、ブラウザは引数を足せない。

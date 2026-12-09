@@ -25,6 +25,9 @@ internal sealed partial class PosixPty : ITerminal
     // 終了コード。WaitExit が書き、中継が読む。int.MinValue はまだ
     int _exitCode = int.MinValue;
     int _disposed;
+    // _master を閉じたか。_fd を持って読み書きする
+    readonly Lock _fd = new();
+    bool _closed;
 
     public int ProcessId { get; }
     public int? ExitCode => Volatile.Read(ref _exitCode) is var c && c != int.MinValue ? c : null;
@@ -39,9 +42,15 @@ internal sealed partial class PosixPty : ITerminal
 
     /// <summary>
     /// 子に継ぐ環境変数。mado の環境変数(設定や秘密が入りうる)は渡さず、動くのに要るものだけにする。
-    /// 子の出力は利用者の画面に流れるので、子から見えるものを増やさない
+    /// 子の出力は利用者の画面に流れるので、子から見えるものを増やさない。
+    /// 証明書の場所とプロキシは継ぐ(talosctl がノードへ出るのにプロキシ越しが要る環境のため)
     /// </summary>
-    static readonly string[] InheritedEnv = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ"];
+    static readonly string[] InheritedEnv =
+    [
+        "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+        "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
+    ];
 
     /// <summary>exe を args で動かす(シェルは通さない)。環境変数は InheritedEnv だけを継ぎ、TERM は xterm-256color にする(画面の xterm.js)</summary>
     public static unsafe PosixPty Start(string exe, IReadOnlyList<string> args, int cols, int rows)
@@ -188,24 +197,32 @@ internal sealed partial class PosixPty : ITerminal
     /// <summary>書けたバイト数。溜めが埋まっていれば 0</summary>
     unsafe nint WriteSome(ReadOnlySpan<byte> data)
     {
-        while (true)
+        // 閉じる(DisposeAsync)のと重ならないようにする。O_NONBLOCK なので write はすぐ返り、持つのは一瞬
+        lock (_fd)
         {
-            nint n;
-            fixed (byte* p = data) n = write(_master, p, data.Length);
-            if (n >= 0) return n;
-            var e = Marshal.GetLastPInvokeError();
-            if (e == Eintr) continue;
-            if (e == Eagain) return 0;
-            throw new IOException($"write: {Marshal.GetPInvokeErrorMessage(e)}");
+            if (_closed) throw new ObjectDisposedException(nameof(PosixPty));
+            while (true)
+            {
+                nint n;
+                fixed (byte* p = data) n = write(_master, p, data.Length);
+                if (n >= 0) return n;
+                var e = Marshal.GetLastPInvokeError();
+                if (e == Eintr) continue;
+                if (e == Eagain) return 0;
+                throw new IOException($"write: {Marshal.GetPInvokeErrorMessage(e)}");
+            }
         }
     }
 
     public unsafe void Resize(int cols, int rows)
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
         // 子のフォアグラウンドのプロセスグループに SIGWINCH が届く
         var size = new Winsize { Rows = (ushort)rows, Cols = (ushort)cols };
-        ioctl(_master, Tiocswinsz, &size);
+        lock (_fd)
+        {
+            if (_closed || Volatile.Read(ref _disposed) != 0) return;
+            ioctl(_master, Tiocswinsz, &size);
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -216,7 +233,13 @@ internal sealed partial class PosixPty : ITerminal
         kill(-ProcessId, Sigkill);
         await Settle(_exited);
         // 読みのスレッドが抜けてから閉じる(抜けないまま閉じると、番号が使い回されたときに別の口を読む)。抜けなければ閉じずに残す
-        if (await Settle(_reader)) close(_master);
+        // 書き込みと大きさの変更とは _fd で順番にする(閉じたあとに同じ番号へ書かない)
+        if (await Settle(_reader))
+            lock (_fd)
+            {
+                _closed = true;
+                close(_master);
+            }
     }
 
     /// <summary>終わるまで 5 秒待つ。終わったら true</summary>
