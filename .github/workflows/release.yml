@@ -4,7 +4,8 @@ name: Release
 # 署名の鍵を使うので、main に入っているコミットに打たれたタグだけを出す。
 # - mado.msi: サービス・タスクトレイ・ファイアウォール・ProgramData の権限まで入れる(installer/mado.wxs)
 # - mado.msi.sig: ECDSA P-256 の署名(`mado <タグ> <MSI の SHA-256>`)。動いている mado はこれを確かめてから入れる(server/Updater.cs)
-# - mado.msi.sha256 と出どころの証明(gh attestation verify): 入れる側(gitops の setup.ps1)が確かめる
+# - mado.msi.sha256 と出どころの証明(gh attestation verify)。手で入れるときに確かめる
+# - Linux のコンテナのイメージ ghcr.io/danything/mado:<タグ>(下の image。出どころの証明つき)
 on:
   push:
     tags: ["v*"]
@@ -18,6 +19,9 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: write
       id-token: write
@@ -99,3 +103,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+
+  # Linux のコンテナのイメージ(ghcr.io/danything/mado:<タグ>。README の「コンテナで動かす」)。
+  # タグと main の確かめは上の release に任せ、MSI のリリースが出てから作る。出どころの証明はイメージに付けて ghcr に置く
+  # (gh attestation verify oci://ghcr.io/danything/mado:<タグ> --repo danything/mado で確かめられる)
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          build-args: VERSION=${{ needs.release.outputs.version }}
+          tags: ghcr.io/danything/mado:${{ needs.release.outputs.tag }}
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/danything/mado
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

@@ -1,4 +1,4 @@
-// mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Windows のサービスとして動く。
+// mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Windows のサービスか、Linux のコンテナ(リバースプロキシの後ろ)で動く。
 //
 //   https://<host>/             画面。web/ の RDP クライアントを tsc で書き出して exe に埋め込んである(WebAssets.cs)
 //   https://<host>/login        OIDC のログインへ
@@ -10,7 +10,7 @@
 //   https://<host>/wt (UDP)     同じ中継を WebTransport(HTTP/3)で。WebTransportRelay.cs と Quic/
 //   https://<host>/api/amt/<name>/wsman  Intel AMT の WS-Man(電源)の中継。Amt.cs
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
-//   wss://<host>/ws/talos       Talos のダッシュボード(talosctl dashboard を ConPTY で動かす)。Talos.cs と ConPty.cs
+//   wss://<host>/ws/talos       Talos のダッシュボード(talosctl dashboard を擬似端末で動かす)。Talos.cs と ConPty.cs・PosixPty.cs
 //   https://<host>/api/talos/<name>/shutdown|reboot  Talos の電源の操作(talosctl shutdown / reboot --wait=false)
 //   http://<host>/.well-known/acme-challenge/*  Let's Encrypt の確認。80 番のほかの道は https へ回す
 //   http://127.0.0.1:8788/status  この PC の中からだけ見られる状態。POST /update で更新をすぐ確かめる
@@ -36,7 +36,8 @@ catch (Exception e) when (e is ConfigException or IOException or UnauthorizedAcc
 }
 
 var logDir = Path.Combine(Path.GetDirectoryName(config.File)!, "logs");
-var log = new FileLog(Path.Combine(logDir, "mado.log"));
+// ファイルにも書くのは Windows だけ(サービスの標準出力はどこにも出ない)。Linux(コンテナ)は標準出力だけ
+var log = new FileLog(OperatingSystem.IsWindows() ? Path.Combine(logDir, "mado.log") : null);
 var version = "v" + (typeof(Config).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
     .Split('+')[0] ?? "0.0.0");
 log.Write($"mado {version}: {config.File} を読んだ({config.Host}、つなぐ先 {string.Join(' ', config.Targets.Select(t => $"{t.Name}={t.Type}:{t.Host}:{t.Port}"))})");
@@ -50,14 +51,16 @@ foreach (var t in config.Targets.Where(t => t is { Kind: TargetKind.Amt, Tls: tr
 foreach (var t in config.Targets.Where(t => t.Talos is not null))
     log.Write(TalosSecret.NotAfterOf(t.Talos!.Talosconfig) is { } until
         ? $"talos: {t.Name} の talosconfig は {until:yyyy-MM-dd} まで(残り {(int)(until - DateTimeOffset.UtcNow).TotalDays} 日)"
-        : $"talos: {t.Name} の talosconfig を開けない({t.Talos!.Talosconfig})。ダッシュボードは使えない(docs/talos.md)");
+        : $"talos: {t.Name} の talosconfig を開けないか、証明書の期限が読めない({t.Talos!.Talosconfig})。ダッシュボードは使えない(docs/talos.md)");
 
 var signer = Signer.Open(config.DataDir);
 var origin = config.Origin;
 var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
 http.DefaultRequestHeaders.UserAgent.ParseAdd($"mado/{version}");
 var oidc = new Oidc(config.Oidc, $"{origin}/callback", http);
-var secure = config.Tls == "acme";
+// useAcme は自分で https を受ける。proxy は前のリバースプロキシが https を受け、ここは http だけ(Cookie は Secure のまま)
+var useAcme = config.Tls == "acme";
+var secure = config.Tls != "off";
 
 const string SessionCookie = "mado";
 const string PendingCookie = "mado_login";
@@ -96,7 +99,7 @@ builder.WebHost.ConfigureKestrel(k =>
         else k.Listen(listenIp, port, configure ?? (_ => { }));
     }
     Listen(config.Listen.Http);
-    if (secure)
+    if (useAcme)
         Listen(config.Listen.Https, lo => lo.UseHttps(new TlsHandshakeCallbackOptions
         {
             // 証明書を取り直したら差し替える。新しい証明書は次の接続から使われ、つながっている RDP は切れない
@@ -170,7 +173,7 @@ app.Use(async (ctx, next) =>
         await Text(404, "not found").ExecuteAsync(ctx);
         return;
     }
-    if (secure && port == config.Listen.Http)
+    if (useAcme && port == config.Listen.Http)
     {
         var path = ctx.Request.Path.Value ?? "/";
         const string prefix = "/.well-known/acme-challenge/";
@@ -350,7 +353,7 @@ app.MapGet("/{**path}", async (HttpContext ctx) =>
     if (!await WebAssets.TryServe(ctx)) await Text(404, "not found").ExecuteAsync(ctx);
 });
 
-if (secure)
+if (useAcme)
 {
     // 証明書を取るには 80 番で確認に答える必要があるので、先に待ち受けを始めて、取れたら https に使う。
     // 12 時間ごとに残りの日数を見て、30 日を切ったら取り直す
@@ -382,7 +385,7 @@ if (secure)
 }
 else
 {
-    log.Write($"http で待ち受け: {origin}");
+    log.Write(config.Tls == "proxy" ? $"http の {config.Listen.Http} で待ち受け: {origin}(https は前のリバースプロキシが受ける)" : $"http で待ち受け: {origin}");
 }
 
 if (canUpdate)
@@ -417,8 +420,8 @@ if (canUpdate)
 await app.RunAsync();
 return 0;
 
-/// <summary>ログ。サービスの標準出力はどこにも出ないので、ファイルにも書く。10 MB を超えたら .1 に回す</summary>
-internal sealed class FileLog(string path)
+/// <summary>ログ。標準出力に書く。path があればファイルにも書き(サービスの標準出力はどこにも出ないので)、10 MB を超えたら .1 に回す</summary>
+internal sealed class FileLog(string? path)
 {
     readonly Lock gate = new();
 
@@ -426,6 +429,7 @@ internal sealed class FileLog(string path)
     {
         var line = $"{DateTimeOffset.UtcNow:o} {msg}";
         Console.WriteLine(line);
+        if (path is null) return;
         lock (gate)
         {
             try

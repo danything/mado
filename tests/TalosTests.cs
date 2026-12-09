@@ -467,6 +467,79 @@ public class TalosTests
         await Assert.That(await ReadToEnd(pty)).Contains("mado-pipe-test");
     }
 
+    // ---- Linux だけ(コンテナで動かすとき)----
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task pty_で動かしたプロセスは端末につながり_出力と終了コードが届く()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // 標準入力が端末で、制御端末(/dev/tty)も開けること(talosctl dashboard は /dev/tty を開く)。大きさと TERM も渡る
+        await using var pty = PosixPty.Start("/bin/sh", ["-c", "test -t 0 && echo tty-ok; : < /dev/tty && echo ctty-ok; stty size; echo \"$TERM\"; exit 3"], 100, 30);
+        var text = await ReadToEnd(pty);
+        await Assert.That(text).Contains("tty-ok");
+        await Assert.That(text).Contains("ctty-ok");
+        await Assert.That(text).Contains("30 100");
+        await Assert.That(text).Contains("xterm-256color");
+        await Assert.That(pty.ExitCode).IsEqualTo(3);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task pty_はキー入力と大きさの変更を渡し_閉じたらプロセスを止める()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var pty = PosixPty.Start("/bin/sh", ["-c", "read line; echo \"got:$line\"; read again; stty size; sleep 60"], 80, 24);
+        await pty.WriteAsync("hello\r"u8.ToArray(), CancellationToken.None);
+        await ReadUntil(pty, "got:hello");
+        pty.Resize(120, 40);
+        await pty.WriteAsync("\r"u8.ToArray(), CancellationToken.None);
+        await ReadUntil(pty, "40 120");
+        // sleep の途中で閉じる。プロセスグループごと止まり、終了コードは SIGKILL(128 + 9)
+        await pty.DisposeAsync();
+        await Assert.That(pty.ExitCode).IsEqualTo(137);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task Linux_では平文の_talosconfig_の場所をそのまま_talosctl_に渡す()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var dir = Directory.CreateTempSubdirectory("mado-talos-").FullName;
+        var config = Path.Combine(dir, "talosconfig");
+        File.WriteAllBytes(config, Talosconfig(new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero)));
+        await Assert.That(TalosSecret.NotAfterOf(config)).IsEqualTo(new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero));
+        // 偽の talosctl。受け取った引数を書いて終わる
+        var exe = Path.Combine(dir, "talosctl");
+        File.WriteAllText(exe, "#!/bin/sh\necho \"args: $*\"\n");
+        File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var o = new TalosOptions(config, "10.10.0.4", ["10.10.0.4"], exe);
+        await using (var term = await TalosTerminal.Start(o, 80, 24, _ => { }))
+        {
+            var text = await ReadToEnd(term);
+            await Assert.That(text).Contains($"args: --talosconfig {config} --nodes 10.10.0.4 --endpoints 10.10.0.4 dashboard");
+            await Assert.That(term.ExitCode).IsEqualTo(0);
+        }
+        var r = await TalosPowerCommand.Run(o, TalosPower.Reboot, _ => { }, CancellationToken.None);
+        await Assert.That(r.Ok).IsTrue();
+        // 読めない talosconfig は動かす前に理由を返す
+        var e = Assert.Throws<TalosStartException>(() => TalosTerminal.Spawn(o with { Talosconfig = Path.Combine(dir, "none") }, _ => [], 80, 24, _ => { }));
+        await Assert.That(e.Reason).IsEqualTo("talosconfig unreadable");
+    }
+
+    static async Task ReadUntil(ITerminal t, string want)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var all = new StringBuilder();
+        var b = new byte[4096];
+        while (!all.ToString().Contains(want, StringComparison.Ordinal))
+        {
+            var n = await t.ReadAsync(b, cts.Token);
+            if (n == 0) throw new InvalidOperationException($"{want} の前に終わった: {all}");
+            all.Append(Encoding.UTF8.GetString(b, 0, n));
+        }
+    }
+
     static async Task<string> ReadToEnd(ITerminal t)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));

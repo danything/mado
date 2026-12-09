@@ -1,6 +1,6 @@
 # mado
 
-OIDC でログインして、ブラウザから RDP するゲートウェイ。Windows のサービスとして動き、MSI で入れる。
+OIDC でログインして、ブラウザから RDP するゲートウェイ。Windows のサービスとして動き、MSI で入れる。Linux のコンテナでリバースプロキシの後ろにも置ける(下の「コンテナで動かす」)。
 Intel AMT の機械も並べられ、電源の操作、SOL(シリアルの端末)、IDE-R(手元の ISO を CD として見せて起動する)が使える([docs/amt.md](docs/amt.md))。
 Talos のノードも並べられ、`talosctl dashboard` を SOL と同じ見た目の端末で開ける(AMT の認証は要らない。[docs/talos.md](docs/talos.md))。
 
@@ -27,7 +27,7 @@ mado はログインの確認と、ブラウザと RDP サーバーの間の中�
 - Windows のユーザー名とパスワードはブラウザの中で CredSSP に使う。mado には送らない
 - AMT のパスワードも同じで、ブラウザが HTTP Digest の応答を計算する。mado は決まった AMT の WS-Man(`/wsman`)とリダイレクト(SOL)の port にだけ中継する。AMT の port は外に開けない([docs/amt.md](docs/amt.md#ネットワークとセキュリティ))
 - AMT と RDP のユーザー名とパスワードは、つなぐ前の画面で「パスワードをこの端末に保存する」を選んでつながったときだけ、ブラウザの中に保存できる(つなぐ先と種類ごと)。取り出せない AES-GCM の鍵(WebCrypto)で暗号化して IndexedDB に置き、mado には送らない。守れるのは「プロファイルのファイルを読まれても平文は出ない」までで、同じブラウザでページを開ける人と、ページに入り込んだスクリプトからは使える。「保存を消去」と、画面のログアウトで消える([docs/amt.md](docs/amt.md#ユーザー名とパスワードの保存))
-- Talos のダッシュボードは、mado が `talosctl dashboard` を ConPTY で動かして中継する。コマンドは mado.json で決まり、ブラウザは選べない。バーの「シャットダウン」「再起動」は `talosctl shutdown` / `reboot` を決まった引数で動かす(2 回押しで確定)。talosconfig は `os:operator`(設定は変えられない)のものを DPAPI で保護して置き、名前付きパイプで talosctl に渡す(ディスクに平文を書かない。[docs/talos.md](docs/talos.md#鍵の扱い))
+- Talos のダッシュボードは、mado が `talosctl dashboard` を擬似端末(Windows は ConPTY、Linux は pty)で動かして中継する。コマンドは mado.json で決まり、ブラウザは選べない。バーの「シャットダウン」「再起動」は `talosctl shutdown` / `reboot` を決まった引数で動かす(2 回押しで確定)。talosconfig は `os:operator`(設定は変えられない)のもの。Windows では DPAPI で保護して置き、名前付きパイプで talosctl に渡す(ディスクに平文を書かない)。コンテナでは読み取りだけで置いたファイル(Kubernetes の Secret)の場所を渡す([docs/talos.md](docs/talos.md#鍵の扱い))
 - mado は RDP サーバーの証明書を検証しない(自己署名なので)。代わりにブラウザが、つなぐ先ごとに証明書の SHA-256 の指紋を覚えて比べる(trust on first use)。はじめての先では証明書を見せて信頼するかを聞き、前と違えば強く警告する。断ればユーザー名もパスワードも使わない。mado と RDP サーバーの間に割り込まれても、気づかずに認証を渡さないため。詳しくは [docs/rdp-client.md](docs/rdp-client.md#rdp-サーバーの証明書)
 - 証明書は Let's Encrypt から取り、残り 30 日を切ったら取り直す(HTTP-01)
 
@@ -39,8 +39,9 @@ mado はログインの確認と、ブラウザと RDP サーバーの間の中�
 | `web/`           | 画面。TypeScript と [Blades CSS](https://blades.dev/)。見た目と言葉の決まりは [docs/design.md](docs/design.md)。RDP クライアントは `web/rdp/`(詳しくは [docs/rdp-client.md](docs/rdp-client.md))、AMT は `web/amt/`(SOL の端末は xterm.js。[docs/amt.md](docs/amt.md))、Talos のダッシュボードは `web/talos/`(端末は SOL と同じ `web/term.ts`。[docs/talos.md](docs/talos.md))。TypeScript 7 の tsc でファイルごとに書き出して exe に埋め込む(`web/web.targets`) |
 | `tray/`          | タスクトレイ(`mado-tray.exe`、Native AOT)。WinForms は AOT で使えないので `Shell_NotifyIcon` を直接呼ぶ。サインイン時に起動する                                                                                                                                                                                                                                                                                                                                  |
 | `installer/`     | MSI(WiX v5)。サービスの登録、`msquic.dll`、トレイの自動起動、ファイアウォール(TCP 80 / 443、UDP 443)、`C:\ProgramData\mado` の権限                                                                                                                                                                                                                                                                                                                               |
+| `Dockerfile`     | Linux のコンテナのイメージ(`ghcr.io/danything/mado`。下の「コンテナで動かす」)                                                                                                                                                                                                                                                                                                                                                                                   |
 | `tools/wt-e2e/`  | WebTransport の試験。Linux のコンテナで mado と xrdp を動かし、headless の Chromium でつなぐ(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                 |
-| `tools/amt-e2e/` | AMT の試験。Linux のコンテナで mado と偽の AMT を動かし、電源と SOL を試す。Talos のダッシュボードは一覧から開いて /ws/talos につなぐところまで(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                              |
+| `tools/amt-e2e/` | AMT の試験。Linux のコンテナで mado と偽の AMT を動かし、電源と SOL を試す。Talos のダッシュボードと電源の操作は偽の talosctl を pty で動かす(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                |
 | `tests/`         | 試験(TUnit)。`tests/` は server、`tests/web` は画面(Chromium)、`tests/e2e` は上の 2 つのコンテナの試験(Playwright for .NET)                                                                                                                                                                                                                                                                                                                                      |
 
 RDP サーバーとの TLS は `SslStream`(SChannel)なので、RDP の自己署名証明書でもつながる(証明書はブラウザが確かめる)。TLS はブラウザ側も RDP 側も 1.2 以上だけを使う(WebTransport の QUIC は 1.3)。
@@ -88,13 +89,28 @@ MSI を先に入れてもいい。設定が無いとサービスの起動に失�
 | `listen`       | 待ち受け。既定は `{ "https": 443, "http": 80, "hostname": "::" }`(IPv4 も受ける)。MSI が開けるファイアウォールは TCP 80 / 443 と UDP 443 だけなので、port を変えたら自分で開ける                                                                                                                                   |
 | `status.port`  | ローカルからだけ使える状態の API(既定 8788、`0` で無効)。`GET /status` で版、外向きの origin、起動した時刻、接続数、証明書の残り日数、更新の有無を返す。`POST /update`(ヘッダー `x-mado: 1`)で更新をすぐ確認する。タスクトレイが使う                                                                               |
 | `update`       | 自動更新。既定は `{ "enabled": true, "check_hours": 6, "repo": "danything/mado" }`                                                                                                                                                                                                                                 |
-| `tls`          | `"off"` で TLS と ACME を使わず http で待ち受ける。localhost で試すとき用                                                                                                                                                                                                                                          |
+| `tls`          | `"proxy"` は前に置いたリバースプロキシが https を受けるとき。ACME を使わず `listen.http` の http だけで待ち受け、外向きの origin は `https://<host>`(Cookie は Secure)。`"off"` は TLS も ACME も使わず http(localhost で試すとき用)                                                                               |
 | `webtransport` | WebTransport の UDP の port。既定は `tls` が `acme` のとき https と同じ port(443)。`{ "port": 8443 }` で変え、`false` か port `0` で使わない。msquic が読めないときや UDP で待ち受けられないときは、ログに書いて WebSocket だけで動く                                                                              |
 
 IdP には戻り先として `https://<host>/callback` を登録する。Entra ID ならアプリロールを作ってユーザーに割り当て、その値を `required_role` に書く。
 `/logout` は mado のセッションの Cookie を消すだけで、IdP からはログアウトしない。画面の「ログアウト」は、`/logout` に移る前に、その端末に保存したパスワードと鍵を消す([docs/amt.md](docs/amt.md#ユーザー名とパスワードの保存))。
 
-ログは `C:\ProgramData\mado\logs\mado.log`。10 MB を超えると `.1` に移す。
+ログは `C:\ProgramData\mado\logs\mado.log`。10 MB を超えると `.1` に移す。Linux では標準出力だけに書く。
+
+## コンテナで動かす
+
+Linux のコンテナで、TLS を受けるリバースプロキシ(Kubernetes の Gateway など)の後ろに置ける。イメージはリリースごとに
+`ghcr.io/danything/mado:<タグ>`(linux/amd64、Native AOT、distroless の `runtime-deps:*-chiseled`、利用者は uid 1654)。
+出どころは `gh attestation verify oci://ghcr.io/danything/mado:<タグ> --repo danything/mado` で確かめられる。
+
+- 設定は `/etc/mado/mado.json` を読む(ConfigMap を置く)。`"tls": "proxy"` と `"listen": { "http": 8080 }` にする。
+  外向きの origin(OIDC の戻り先、Origin の確かめ)は `https://<host>` で、設定だけで決まる(`X-Forwarded-*` は見ない)
+- `"webtransport": false` にする。UDP はリバースプロキシを通らないので、中継は WebSocket だけになる(イメージに msquic も入れていない)
+- `data_dir` はセッションの鍵を置く書ける場所(`emptyDir` でよい。Pod が作り直されるとログインし直しになる)。ルートのファイルシステムは読み取りだけでよい
+- client secret は `client_secret_file` に、Secret を置いた場所を書く
+- Talos の先は `talosctl` に `/usr/local/bin/talosctl`(イメージに入っている。版は Dockerfile)、`talosconfig` に Secret を置いた平文のファイルを書く(docs/talos.md)
+- 自動更新はしない(Windows のサービスのときだけ)。版はイメージのタグで上げる。ログは標準出力
+- 状態の API(`status.port`)は要らないので `0` にしてよい。生きているかは `GET /` で見る
 
 ## 画面
 
