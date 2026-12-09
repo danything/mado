@@ -44,7 +44,7 @@ jobs:
       - if: steps.version.outputs.release == 'true'
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: 11.0.101
       # obj/vendor(tsc・xterm.js・Blades CSS)はキャッシュせず、毎回取って integrity を確かめる(署名して配るものに入るので)
       - if: steps.version.outputs.release == 'true'
         uses: actions/cache@v6
