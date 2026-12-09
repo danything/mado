@@ -1,7 +1,13 @@
 // WebCodecsAvc の試験。VideoDecoder と EncodedVideoChunk は偽物で、復号器は返事をしない。
 
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "../testing.ts";
-
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "../testing.ts";
 import { concat, fromHex } from "./bytes.ts";
 import type { Display } from "./display.ts";
 import { CanvasGfxOps, WebCodecsAvc } from "./gfx-canvas.ts";

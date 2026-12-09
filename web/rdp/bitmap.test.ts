@@ -1,7 +1,6 @@
 // ビットマップの復号と Fast-Path の断片の組み立ての試験。
 
 import { describe, expect, test } from "../testing.ts";
-
 import {
   decodeBitmap,
   decodePlanar,

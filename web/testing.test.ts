@@ -25,7 +25,9 @@ describe("expect", () => {
     expect(equals({ a: 1, b: undefined }, { a: 1 })).toBe(true);
     expect(equals(Uint8Array.of(1, 2), Uint8Array.of(1, 2))).toBe(true);
     expect(equals(Uint8Array.of(1, 2), Uint16Array.of(1, 2))).toBe(false);
-    expect(equals(new Map([[1, { a: 1 }]]), new Map([[1, { a: 1 }]]))).toBe(true);
+    expect(equals(new Map([[1, { a: 1 }]]), new Map([[1, { a: 1 }]]))).toBe(
+      true,
+    );
     expect({ a: 1, b: "x" }).toEqual(expect.objectContaining({ b: "x" }));
   });
 

@@ -410,7 +410,12 @@ export class IderSession {
     if (dma !== undefined) attributes += 1;
     this.io.write(
       concat(
-        new Writer(8).u8(cmd).zeros(2).u8(attributes).u32(this.outSeq++).done(),
+        new Writer(8)
+          .u8(cmd)
+          .zeros(2)
+          .u8(attributes)
+          .u32(this.outSeq++)
+          .done(),
         data,
       ),
     );

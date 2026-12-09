@@ -274,7 +274,8 @@ type GfxPdu = { cmd: number; body: Uint8Array };
 
 /** Worker に先に頼んだ Progressive の復号 */
 type Prefetched =
-  { msg: ProgressiveMessage; rgba: Uint8ClampedArray[] } | { error: unknown };
+  | { msg: ProgressiveMessage; rgba: Uint8ClampedArray[] }
+  | { error: unknown };
 
 /** 伸長したデータに並ぶ PDU を切り出す */
 export function splitPdus(data: Uint8Array): GfxPdu[] {

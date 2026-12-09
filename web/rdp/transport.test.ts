@@ -1,7 +1,6 @@
 // 中継への道の選び方(WebTransport を先に試し、だめなら WebSocket にする)と、証明書を確かめてから CredSSP に進むこと。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { fromHex } from "./bytes.ts";
 import {
   connect,

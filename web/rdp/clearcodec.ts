@@ -24,7 +24,8 @@ export class ClearDecoder {
   private vBarCursor = 0;
   private shortVBarCursor = 0;
   private glyphs: (
-    { w: number; h: number; rgba: Uint8ClampedArray } | undefined
+    | { w: number; h: number; rgba: Uint8ClampedArray }
+    | undefined
   )[] = new Array(GLYPH_STORAGE);
   /** 知らないサブコーデックが来た回数。診断用 */
   unsupported = 0;

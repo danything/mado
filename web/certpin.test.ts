@@ -1,5 +1,3 @@
-import { describe, expect, test } from "./testing.ts";
-
 import {
   decide,
   fingerprint,
@@ -10,6 +8,7 @@ import {
 } from "./certpin.ts";
 import { fromHex } from "./rdp/bytes.ts";
 import * as der from "./rdp/der.ts";
+import { describe, expect, test } from "./testing.ts";
 
 describe("RDP サーバーの証明書を覚える", () => {
   test("指紋は大文字の 16 進を : でつなぐ", () => {

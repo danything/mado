@@ -1,7 +1,6 @@
 // ポインタの復号と、セッションのループの試験。ループは偽の通信路で動かす。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { concat, fromHex, Reader, Writer } from "./bytes.ts";
 import { RdpClient, type Screen } from "./client.ts";
 import type { Session } from "./connect.ts";

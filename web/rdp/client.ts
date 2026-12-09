@@ -12,7 +12,11 @@ import * as pointer from "./pointer.ts";
 import type { TilePool } from "./rfxpool.ts";
 import { StreamClosed } from "./stream.ts";
 import { SurfaceRenderer } from "./surface.ts";
-import { ChannelAssembler, SHOW_PROTOCOL, splitChannelData } from "./vchannel.ts";
+import {
+  ChannelAssembler,
+  SHOW_PROTOCOL,
+  splitChannelData,
+} from "./vchannel.ts";
 import * as x224 from "./x224.ts";
 
 const CHANNEL_OPTION_SHOW_PROTOCOL = 0x00200000;

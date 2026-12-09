@@ -1,5 +1,11 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "./testing.ts";
-
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "./testing.ts";
 import { MIN_SECOND_MS, TwoPress } from "./two-press.ts";
 
 type Action = { key: string; label: string; once?: boolean };

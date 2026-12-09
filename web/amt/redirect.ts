@@ -300,7 +300,11 @@ export class SolSession {
     // 0x27 制御線(UI Toolkit と同じ値)
     io.write(
       concat(
-        new Writer(8).u8(MSG.solControls).zeros(3).u32(s.seq++).done(),
+        new Writer(8)
+          .u8(MSG.solControls)
+          .zeros(3)
+          .u32(s.seq++)
+          .done(),
         new Uint8Array([0, 0, 0x1b, 0, 0, 0]),
       ),
     );
@@ -312,7 +316,11 @@ export class SolSession {
   private heartbeat(): void {
     if (this.closed) return;
     this.io.write(
-      new Writer(8).u8(MSG.heartbeat).zeros(3).u32(this.seq++).done(),
+      new Writer(8)
+        .u8(MSG.heartbeat)
+        .zeros(3)
+        .u32(this.seq++)
+        .done(),
     );
   }
 
@@ -357,7 +365,11 @@ export class SolSession {
   close(): void {
     if (!this.closed) {
       this.io.write(
-        new Writer(8).u8(MSG.endSol).zeros(3).u32(this.seq++).done(),
+        new Writer(8)
+          .u8(MSG.endSol)
+          .zeros(3)
+          .u32(this.seq++)
+          .done(),
       );
       this.io.write(new Uint8Array([MSG.endRedirection, 0, 0, 0]));
     }

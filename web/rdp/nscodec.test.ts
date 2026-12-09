@@ -1,7 +1,6 @@
 // NSCodec の試験。ClearCodec のサブコーデック 1 として来る。試験側の符号化器での往復と、Windows の実データを確かめる。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { Writer } from "./bytes.ts";
 import { nscodec, nscRle } from "./clearcodec.ts";
 

@@ -1,7 +1,6 @@
 // RDCleanPath の応答の読み取りと、エラーの伝え方の試験。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { concat, fromHex } from "./bytes.ts";
 import * as der from "./der.ts";
 import { readResponse } from "./rdcleanpath.ts";

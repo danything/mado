@@ -8,7 +8,8 @@ import { type DecodeJob, decodeJob } from "./rfxpool.ts";
 export type WorkerRequest = DecodeJob & { id: number };
 
 export type WorkerReply =
-  { id: number; rgba: Uint8ClampedArray } | { id: number; error: string };
+  | { id: number; rgba: Uint8ClampedArray }
+  | { id: number; error: string };
 
 // lib に WebWorker を入れると DOM と衝突するので、必要な口だけを型にする
 const ctx = self as unknown as {

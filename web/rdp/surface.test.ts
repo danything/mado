@@ -1,11 +1,10 @@
 // Surface Commands の試験。コマンドの切り出し、RemoteFX の矩形の切り取り、生のビットマップ、不正な入力を見る。
 
 import { describe, expect, test } from "../testing.ts";
-
 import type { BitmapRect } from "./bitmap.ts";
 import { concat, Writer } from "./bytes.ts";
-import { parseTiles } from "./rfx.ts";
 import { REAL_TILE, rfxStream, rlgrEncode } from "./rfx.fixture.ts";
+import { parseTiles } from "./rfx.ts";
 import { type DecodeJob, decodeJob, type TilePool } from "./rfxpool.ts";
 import {
   handleSurfaceCommands,

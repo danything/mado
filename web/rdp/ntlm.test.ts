@@ -69,38 +69,44 @@ describe("crypto", () => {
   test("別の実装と突き合わせる(長さを振る)", () => {
     // WebCrypto に MD5 は無いので、値は .NET の MD5.HashData と HMACMD5.HashData で出したもの。
     // data[i] = (i * 31 + n) & 255、key は長さ 1 + n % 100 で key[i] = (i * 17 + 3 * n + 1) & 255(64 バイトより長い鍵も通る)
-    const want: [number, string, string][] = [
-      [0, "d41d8cd98f00b204e9800998ecf8427e", "dfa55efbe6ed07fa2e056e57e949930a"],
-      [7, "1cb06d547fb76566d01b16e7ac5aa8b4", "30257070bdd3edcff0e5e9e71cecc6db"],
-      [14, "a18a232e8b13101ecc5ceb843195129c", "77a08a8c1fdfee337ff809d6d8f21ee2"],
-      [21, "52015596d533e456859da3946f35e17f", "4800a7e483fa0b748c488ecbb4e77e26"],
-      [28, "e682f53a2c6d0561bab0654b2fb5f85f", "5d54b379a6e439165e19135d16466c23"],
-      [35, "15ab5398203fc32926884027524b9fbc", "34c7c6398a6c89a39461ae42b6551bec"],
-      [42, "effb6ac63d6377b9346f2bafcc2f90e8", "4d3b68eacd6d692bd3912c9cc6a5d1d4"],
-      [49, "6d6e4a4c60e1840e88bbd288a3b9d194", "d572be1cdbc6bde83cc6d2c33248c3b3"],
-      [56, "4816b1cca34a57a3a6e751d958dd9e9b", "cec6e2bcc157d75e7fc6678952f42a91"],
-      [63, "9fe8ad4ec318f2df2d53f22afb08bda7", "1a0dd73d7d4f7fd6edb089296b3dcf86"],
-      [70, "ffb1297587785febecc866627d253b74", "d7de05440d02515ad82da760a9bb141e"],
-      [77, "eb3f616a97604ab58f232bc9f82f53f9", "11ce2b10e4775d4a82269d99a6983ece"],
-      [84, "dc993b413f2137016e3227edb66d46eb", "96e8f8e5bf9c41583d58d1f6948b8ad2"],
-      [91, "9e8bcdb69f5902dfc3fa3b11bec65d3c", "7e676eae93e1e9de078cf9553c55fde4"],
-      [98, "10bb9234980e9e68de3502671edf2ed0", "8dcdfb986e97a2b11817f11f84a40970"],
-      [105, "5da90115f5c4f2080d1eb2b917a55dc7", "30051acd336f7c696a483732bffba5ec"],
-      [112, "50deb25552c345e4b29ffc58789e3d6b", "0b33c971d2354c302300840b6c3f0bdd"],
-      [119, "88093ab624b7b278c38b0c9dedbedfa8", "07a5e7d03b8c3d54f38867f7a45d18bc"],
-      [126, "62cb94f82dda4bf80c50b15eabc74d93", "fb481a8fe7f355237b73778c52c7b634"],
-      [133, "4f6c2999f0b864c90c48cec2ff86ee19", "5f015eb7471c82bf183b3b51411519bf"],
-      [140, "1a05dd8678e859d02edadc61932a56a3", "9bcb713c22f7f2cdb743f41a1d9bfb37"],
-      [147, "74a2acfbe56992afde56d119128c776c", "80f24bc96d17fb3266051cb09ff21345"],
-      [154, "677cc2790624dbd1e0716a2cc428bdc2", "8656fb5d2a8ce501f390e44ef955b2e5"],
-      [161, "adb705b391508a6e3e3beb7c5dfc822f", "0060105868d29612f385dbf30c114671"],
-      [168, "41eba0f9b3b328a697cec2b5ef0209c3", "42cbcc58952f1ff56bcdb5a37e26148c"],
-      [175, "ccb1efa96719b53c21e6ecb51596dc13", "fa31cd56eb0263697b884ee56644cb29"],
-      [182, "bfb6d53325f8cda462f8ac58e0bc0ef3", "38cecd7b30a6e2a190ef12b67b9082f3"],
-      [189, "24780ad654d9ff5c0a2b94abe3968be8", "8b13fb821a5a79247d3d28f7914ec802"],
-      [196, "233f62d847466f12883c6e9028dd6b48", "44262e82f1bcfdde1b91d0be5d05079b"],
-    ];
-    for (const [n, md5Hex, hmacHex] of want) {
+    // 1 行に n・MD5・HMAC-MD5
+    const want = `
+      0 d41d8cd98f00b204e9800998ecf8427e dfa55efbe6ed07fa2e056e57e949930a
+      7 1cb06d547fb76566d01b16e7ac5aa8b4 30257070bdd3edcff0e5e9e71cecc6db
+      14 a18a232e8b13101ecc5ceb843195129c 77a08a8c1fdfee337ff809d6d8f21ee2
+      21 52015596d533e456859da3946f35e17f 4800a7e483fa0b748c488ecbb4e77e26
+      28 e682f53a2c6d0561bab0654b2fb5f85f 5d54b379a6e439165e19135d16466c23
+      35 15ab5398203fc32926884027524b9fbc 34c7c6398a6c89a39461ae42b6551bec
+      42 effb6ac63d6377b9346f2bafcc2f90e8 4d3b68eacd6d692bd3912c9cc6a5d1d4
+      49 6d6e4a4c60e1840e88bbd288a3b9d194 d572be1cdbc6bde83cc6d2c33248c3b3
+      56 4816b1cca34a57a3a6e751d958dd9e9b cec6e2bcc157d75e7fc6678952f42a91
+      63 9fe8ad4ec318f2df2d53f22afb08bda7 1a0dd73d7d4f7fd6edb089296b3dcf86
+      70 ffb1297587785febecc866627d253b74 d7de05440d02515ad82da760a9bb141e
+      77 eb3f616a97604ab58f232bc9f82f53f9 11ce2b10e4775d4a82269d99a6983ece
+      84 dc993b413f2137016e3227edb66d46eb 96e8f8e5bf9c41583d58d1f6948b8ad2
+      91 9e8bcdb69f5902dfc3fa3b11bec65d3c 7e676eae93e1e9de078cf9553c55fde4
+      98 10bb9234980e9e68de3502671edf2ed0 8dcdfb986e97a2b11817f11f84a40970
+      105 5da90115f5c4f2080d1eb2b917a55dc7 30051acd336f7c696a483732bffba5ec
+      112 50deb25552c345e4b29ffc58789e3d6b 0b33c971d2354c302300840b6c3f0bdd
+      119 88093ab624b7b278c38b0c9dedbedfa8 07a5e7d03b8c3d54f38867f7a45d18bc
+      126 62cb94f82dda4bf80c50b15eabc74d93 fb481a8fe7f355237b73778c52c7b634
+      133 4f6c2999f0b864c90c48cec2ff86ee19 5f015eb7471c82bf183b3b51411519bf
+      140 1a05dd8678e859d02edadc61932a56a3 9bcb713c22f7f2cdb743f41a1d9bfb37
+      147 74a2acfbe56992afde56d119128c776c 80f24bc96d17fb3266051cb09ff21345
+      154 677cc2790624dbd1e0716a2cc428bdc2 8656fb5d2a8ce501f390e44ef955b2e5
+      161 adb705b391508a6e3e3beb7c5dfc822f 0060105868d29612f385dbf30c114671
+      168 41eba0f9b3b328a697cec2b5ef0209c3 42cbcc58952f1ff56bcdb5a37e26148c
+      175 ccb1efa96719b53c21e6ecb51596dc13 fa31cd56eb0263697b884ee56644cb29
+      182 bfb6d53325f8cda462f8ac58e0bc0ef3 38cecd7b30a6e2a190ef12b67b9082f3
+      189 24780ad654d9ff5c0a2b94abe3968be8 8b13fb821a5a79247d3d28f7914ec802
+      196 233f62d847466f12883c6e9028dd6b48 44262e82f1bcfdde1b91d0be5d05079b
+    `
+      .trim()
+      .split("\n")
+      .map((l) => l.trim().split(" "));
+    expect(want.length).toBe(29);
+    for (const [ns, md5Hex, hmacHex] of want) {
+      const n = Number(ns);
       const data = Uint8Array.from({ length: n }, (_, i) => (i * 31 + n) & 255);
       const key = Uint8Array.from(
         { length: 1 + (n % 100) },

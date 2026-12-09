@@ -72,8 +72,12 @@ export function collect(): string[] {
 
 // 試験の間に誰も受けなかったエラー(Promise の reject など)。その試験の失敗にする
 const stray: string[] = [];
-addEventListener("error", (e) => stray.push(describeError(e.error ?? e.message)));
-addEventListener("unhandledrejection", (e) => stray.push(describeError(e.reason)));
+addEventListener("error", (e) =>
+  stray.push(describeError(e.error ?? e.message)),
+);
+addEventListener("unhandledrejection", (e) =>
+  stray.push(describeError(e.reason)),
+);
 
 /** 全部の試験を動かす。beforeAll か afterAll が落ちたら、その組の試験は全部失敗にする */
 export async function run(): Promise<Result[]> {
@@ -98,7 +102,8 @@ export async function run(): Promise<Result[]> {
     } else {
       for (const c of s.children) {
         if (isSuite(c)) await walk(c, [...path, c.name], chain);
-        else results.push(await runCase(c, [...path, c.name].join(" > "), chain));
+        else
+          results.push(await runCase(c, [...path, c.name].join(" > "), chain));
       }
     }
     try {
@@ -108,7 +113,8 @@ export async function run(): Promise<Result[]> {
       if (cases.length === 0) gather(s, path);
       const names = new Set(cases.map(([, n]) => n));
       for (const r of results)
-        if (names.has(r.name)) r.error = r.error ? `${r.error}\n${error}` : error;
+        if (names.has(r.name))
+          r.error = r.error ? `${r.error}\n${error}` : error;
     }
   };
   await walk(root, [], []);
@@ -155,7 +161,10 @@ function withTimeout(p: Promise<unknown>, ms: number): Promise<unknown> {
 
 function describeError(e: unknown): string {
   if (e instanceof AssertionError) return e.message;
-  if (e instanceof Error) return e.stack?.includes(e.message) ? e.stack : `${e.name}: ${e.message}\n${e.stack ?? ""}`;
+  if (e instanceof Error)
+    return e.stack?.includes(e.message)
+      ? e.stack
+      : `${e.name}: ${e.message}\n${e.stack ?? ""}`;
   return String(e);
 }
 
@@ -192,12 +201,19 @@ export function equals(a: unknown, b: unknown): boolean {
   if (b instanceof Asymmetric) return b.match(a);
   if (a instanceof Asymmetric) return a.match(b);
   if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null)
+  if (
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    a === null ||
+    b === null
+  )
     return false;
   if (tag(a) !== tag(b)) return false;
   if (a instanceof Error && b instanceof Error) return a.message === b.message;
-  if (a instanceof Date && b instanceof Date) return Object.is(a.getTime(), b.getTime());
-  if (a instanceof RegExp && b instanceof RegExp) return String(a) === String(b);
+  if (a instanceof Date && b instanceof Date)
+    return Object.is(a.getTime(), b.getTime());
+  if (a instanceof RegExp && b instanceof RegExp)
+    return String(a) === String(b);
   if (a instanceof ArrayBuffer && b instanceof ArrayBuffer)
     return equals(new Uint8Array(a), new Uint8Array(b));
   if (a instanceof DataView && b instanceof DataView)
@@ -240,7 +256,11 @@ export function equals(a: unknown, b: unknown): boolean {
 /** toMatchObject: expected にあるものだけを比べる。配列は長さも比べる */
 function matchesObject(actual: unknown, expected: unknown): boolean {
   if (expected instanceof Asymmetric) return expected.match(actual);
-  if (typeof expected !== "object" || expected === null || ArrayBuffer.isView(expected))
+  if (
+    typeof expected !== "object" ||
+    expected === null ||
+    ArrayBuffer.isView(expected)
+  )
     return equals(actual, expected);
   if (Array.isArray(expected))
     return (
@@ -270,12 +290,16 @@ export function format(v: unknown): string {
     if (x instanceof Error) return `${x.name}: ${x.message}`;
     if (ArrayBuffer.isView(x) && !(x instanceof DataView))
       return `${x.constructor.name}(${(x as unknown as ArrayLike<unknown>).length}) [${Array.from(x as unknown as ArrayLike<unknown>).join(", ")}]`;
-    if (x instanceof Map) return { Map: [...x].map(([k, w]) => [walk(k), walk(w)]) };
+    if (x instanceof Map)
+      return { Map: [...x].map(([k, w]) => [walk(k), walk(w)]) };
     if (x instanceof Set) return { Set: [...x].map(walk) };
     if (Array.isArray(x)) return x.map(walk);
     return Object.fromEntries(Object.entries(x).map(([k, w]) => [k, walk(w)]));
   };
-  const s = typeof v === "string" ? JSON.stringify(v) : JSON.stringify(walk(v)) ?? String(v);
+  const s =
+    typeof v === "string"
+      ? JSON.stringify(v)
+      : (JSON.stringify(walk(v)) ?? String(v));
   return s.length > 1000 ? `${s.slice(0, 1000)}…` : s;
 }
 
@@ -285,32 +309,40 @@ type Check = { pass: boolean; message: () => string };
 function thrownMatches(thrown: unknown, expected: unknown): Check {
   const message = thrown instanceof Error ? thrown.message : String(thrown);
   if (expected === undefined)
-    return { pass: true, message: () => `投げないはずが ${format(thrown)} を投げた` };
+    return {
+      pass: true,
+      message: () => `投げないはずが ${format(thrown)} を投げた`,
+    };
   if (typeof expected === "string")
     return {
       pass: message.includes(expected),
-      message: () => `投げたものの message ${format(message)} に ${format(expected)} が${message.includes(expected) ? "ある" : "無い"}`,
+      message: () =>
+        `投げたものの message ${format(message)} に ${format(expected)} が${message.includes(expected) ? "ある" : "無い"}`,
     };
   if (expected instanceof RegExp)
     return {
       pass: expected.test(message),
-      message: () => `投げたものの message ${format(message)} が ${expected} に${expected.test(message) ? "合う" : "合わない"}`,
+      message: () =>
+        `投げたものの message ${format(message)} が ${expected} に${expected.test(message) ? "合う" : "合わない"}`,
     };
   if (typeof expected === "function")
     return {
       pass: thrown instanceof expected,
-      message: () => `投げたもの ${format(thrown)} は ${expected.name} で${thrown instanceof expected ? "ある" : "ない"}`,
+      message: () =>
+        `投げたもの ${format(thrown)} は ${expected.name} で${thrown instanceof expected ? "ある" : "ない"}`,
     };
   if (expected instanceof Error)
     return {
       pass: message === expected.message,
-      message: () => `投げたものの message ${format(message)} と ${format(expected.message)}`,
+      message: () =>
+        `投げたものの message ${format(message)} と ${format(expected.message)}`,
     };
   throw new Error(`toThrow に渡せないもの: ${format(expected)}`);
 }
 
 function matchers(actual: unknown) {
-  const num = (what: string, ok: (a: number | bigint, e: number | bigint) => boolean) =>
+  const num =
+    (what: string, ok: (a: number | bigint, e: number | bigint) => boolean) =>
     (expected: number | bigint): Check => ({
       pass: ok(actual as number, expected),
       message: () => `${format(actual)} ${what} ${format(expected)}`,
@@ -318,30 +350,40 @@ function matchers(actual: unknown) {
   return {
     toBe: (expected: unknown): Check => ({
       pass: Object.is(actual, expected),
-      message: () => `受けた値: ${format(actual)}\n期待した値: ${format(expected)}`,
+      message: () =>
+        `受けた値: ${format(actual)}\n期待した値: ${format(expected)}`,
     }),
     toEqual: (expected: unknown): Check => ({
       pass: equals(actual, expected),
-      message: () => `受けた値: ${format(actual)}\n期待した値: ${format(expected)}`,
+      message: () =>
+        `受けた値: ${format(actual)}\n期待した値: ${format(expected)}`,
     }),
     toMatchObject: (expected: object): Check => ({
       pass: matchesObject(actual, expected),
-      message: () => `受けた値: ${format(actual)}\n含むはずのもの: ${format(expected)}`,
+      message: () =>
+        `受けた値: ${format(actual)}\n含むはずのもの: ${format(expected)}`,
     }),
     toContain: (expected: unknown): Check => {
       const pass =
         typeof actual === "string"
           ? actual.includes(expected as string)
           : Array.from(actual as Iterable<unknown>).some((v) => v === expected);
-      return { pass, message: () => `${format(actual)} に ${format(expected)} が含まれる` };
+      return {
+        pass,
+        message: () => `${format(actual)} に ${format(expected)} が含まれる`,
+      };
     },
     toContainEqual: (expected: unknown): Check => ({
-      pass: Array.from(actual as Iterable<unknown>).some((v) => equals(v, expected)),
-      message: () => `${format(actual)} に ${format(expected)} と同じものが含まれる`,
+      pass: Array.from(actual as Iterable<unknown>).some((v) =>
+        equals(v, expected),
+      ),
+      message: () =>
+        `${format(actual)} に ${format(expected)} と同じものが含まれる`,
     }),
     toHaveLength: (expected: number): Check => ({
       pass: (actual as { length?: unknown })?.length === expected,
-      message: () => `${format(actual)} の長さ ${format((actual as { length?: unknown })?.length)} が ${expected}`,
+      message: () =>
+        `${format(actual)} の長さ ${format((actual as { length?: unknown })?.length)} が ${expected}`,
     }),
     toBeDefined: (): Check => ({
       pass: actual !== undefined,
@@ -360,7 +402,10 @@ function matchers(actual: unknown) {
       message: () => `${format(actual)} が文字`,
     }),
     // コンストラクタが private のクラスも渡せるように、prototype のあるものなら受ける
-    toBeInstanceOf: (expected: { prototype: unknown; name: string }): Check => ({
+    toBeInstanceOf: (expected: {
+      prototype: unknown;
+      name: string;
+    }): Check => ({
       pass: actual instanceof (expected as unknown as typeof Object),
       message: () => `${format(actual)} が ${expected.name}`,
     }),
@@ -382,12 +427,18 @@ function matchers(actual: unknown) {
 }
 
 type Matchers = ReturnType<typeof matchers>;
-type Sync = { [K in keyof Matchers]: (...args: Parameters<Matchers[K]>) => void };
-type Async = { [K in keyof Matchers]: (...args: Parameters<Matchers[K]>) => Promise<void> };
+type Sync = {
+  [K in keyof Matchers]: (...args: Parameters<Matchers[K]>) => void;
+};
+type Async = {
+  [K in keyof Matchers]: (...args: Parameters<Matchers[K]>) => Promise<void>;
+};
 
 function assert(check: Check, not: boolean, name: string): void {
   if (check.pass === not)
-    throw new AssertionError(`expect(…)${not ? ".not" : ""}.${name}\n${check.message()}`);
+    throw new AssertionError(
+      `expect(…)${not ? ".not" : ""}.${name}\n${check.message()}`,
+    );
 }
 
 function bind(actual: unknown, not: boolean): Sync {
@@ -420,7 +471,11 @@ function rejects(promise: unknown): Async {
         const check =
           name === "toThrow"
             ? thrownMatches(e, args[0])
-            : (matchers(e)[name as keyof Matchers] as (...a: unknown[]) => Check)(...args);
+            : (
+                matchers(e)[name as keyof Matchers] as (
+                  ...a: unknown[]
+                ) => Check
+              )(...args);
         assert(check, false, `rejects.${name}`);
       },
     ]),
@@ -450,7 +505,11 @@ export function spyOn<T extends object, K extends keyof T>(obj: T, key: K) {
     calls.push(args);
     return impl.apply(this, args);
   };
-  Object.defineProperty(obj, key, { value: spy, configurable: true, writable: true });
+  Object.defineProperty(obj, key, {
+    value: spy,
+    configurable: true,
+    writable: true,
+  });
   const api = {
     mock: { calls },
     mockImplementation(f: (...args: never[]) => unknown) {

@@ -2,7 +2,6 @@
 // 1 画素ずつ書いた素直な復元とで、Yuv444(v1 / v2)を確かめる。
 
 import { describe, expect, spyOn, test } from "../testing.ts";
-
 import { clampRects, type Rect } from "./gfx.ts";
 import {
   videoFrameYuv,

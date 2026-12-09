@@ -1,7 +1,6 @@
 // GFX と ClearCodec の試験。PDU、流れ、キャッシュ、Frame Acknowledge、AVC420 を見る。描画と H.264 の復号は偽物を使う。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { concat, fromHex, hex, Writer } from "./bytes.ts";
 import { ClearDecoder, rlex } from "./clearcodec.ts";
 import type { DynamicChannel } from "./dvc.ts";

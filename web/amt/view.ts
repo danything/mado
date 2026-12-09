@@ -10,7 +10,12 @@ import { LoginRequired, WsmanClient } from "./client.ts";
 import { IderSession } from "./ider.ts";
 import { SolSession } from "./redirect.ts";
 import { SerialText } from "./serial-text.ts";
-import { isOn, type PowerInfo, powerStateName, returnValueText } from "./wsman.ts";
+import {
+  isOn,
+  type PowerInfo,
+  powerStateName,
+  returnValueText,
+} from "./wsman.ts";
 
 export type AmtLogin = { target: string; username: string; password: string };
 

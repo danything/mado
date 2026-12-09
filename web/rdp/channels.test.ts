@@ -1,7 +1,6 @@
 // 静的チャネルの断片、drdynvc、DisplayControl、クリップボードの試験。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { concat, fromHex, hex, Writer } from "./bytes.ts";
 import * as cliprdr from "./cliprdr.ts";
 import {

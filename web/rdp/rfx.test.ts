@@ -1,8 +1,8 @@
 // RemoteFX の試験。RLGR(既知の符号語、往復、実機のタイル)、逆 DWT、色変換、ストリームの解析を見る。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { fromHex } from "./bytes.ts";
+import { REAL_TILE, rfxStream, rlgrEncode } from "./rfx.fixture.ts";
 import {
   decodeStream,
   decodeTile,
@@ -13,7 +13,6 @@ import {
   rlgrDecode,
   yccToRgba,
 } from "./rfx.ts";
-import { REAL_TILE, rfxStream, rlgrEncode } from "./rfx.fixture.ts";
 
 const decode = (data: Uint8Array, mode = ENTROPY_RLGR3, n = 4096) => {
   const out = new Int32Array(n);

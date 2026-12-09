@@ -15,7 +15,12 @@ import {
   type Rect,
   TILE,
 } from "./rfx.ts";
-import { type DecodeJob, decodeJob, SyncPool, type TilePool } from "./rfxpool.ts";
+import {
+  type DecodeJob,
+  decodeJob,
+  SyncPool,
+  type TilePool,
+} from "./rfxpool.ts";
 
 const CMD_SET_SURFACE_BITS = 0x0001;
 const CMD_FRAME_MARKER = 0x0004;

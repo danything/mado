@@ -2,11 +2,17 @@
 // Fast-Path、Share Data、静的チャネル、つなぐ途中の readIo でも伸長されることを見る。
 
 import { describe, expect, test } from "../testing.ts";
-
 import { concat, fromHex, hex, Writer } from "./bytes.ts";
 import { readIo } from "./connect.ts";
 import { Reassembler } from "./fastpath.ts";
 import * as mcs from "./mcs.ts";
+import {
+  BELLS4,
+  BELLS5,
+  COMPRESSED,
+  ISLAND5,
+  UNCOMPRESSED,
+} from "./mppc.fixture.ts";
 import {
   Bulk,
   Mppc,
@@ -15,13 +21,6 @@ import {
   PACKET_COMPRESSED,
   PACKET_FLUSHED,
 } from "./mppc.ts";
-import {
-  BELLS4,
-  BELLS5,
-  COMPRESSED,
-  ISLAND5,
-  UNCOMPRESSED,
-} from "./mppc.fixture.ts";
 import * as pdu from "./pdu.ts";
 import { StreamClosed, type Transport } from "./stream.ts";
 import { ChannelAssembler } from "./vchannel.ts";

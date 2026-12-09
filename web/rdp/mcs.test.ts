@@ -2,7 +2,6 @@
 // 実行: bun test
 
 import { describe, expect, test } from "../testing.ts";
-
 import { concat, fromHex, hex, Writer } from "./bytes.ts";
 import * as der from "./der.ts";
 import * as mcs from "./mcs.ts";

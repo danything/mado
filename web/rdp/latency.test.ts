@@ -1,5 +1,4 @@
 import { describe, expect, test } from "../testing.ts";
-
 import { FrameLatency, gfxTimestampMs } from "./latency.ts";
 
 describe("フレームの遅れ", () => {

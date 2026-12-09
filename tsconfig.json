@@ -20,7 +20,9 @@
     // xterm.js の型は web/web.targets が取った tarball の中のもの。ブラウザでは index.html の import map が vendor/ を指す
     "paths": {
       "@xterm/xterm": ["./obj/vendor/xterm/package/typings/xterm.d.ts"],
-      "@xterm/addon-fit": ["./obj/vendor/addon-fit/package/typings/addon-fit.d.ts"]
+      "@xterm/addon-fit": [
+        "./obj/vendor/addon-fit/package/typings/addon-fit.d.ts"
+      ]
     }
   },
   "include": ["web"]

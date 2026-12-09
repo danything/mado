@@ -23,8 +23,8 @@ import { LogonError } from "./rdp/credssp.ts";
 import { type CertInfo, certInfo } from "./rdp/der.ts";
 import { bindInput, Display, watchSize } from "./rdp/display.ts";
 import { UPDATE } from "./rdp/fastpath.ts";
-import { avcSupport, GfxClient } from "./rdp/gfx.ts";
 import { CanvasGfxOps, WebCodecsAvc } from "./rdp/gfx-canvas.ts";
+import { avcSupport, GfxClient } from "./rdp/gfx.ts";
 import * as input from "./rdp/input.ts";
 import { createPool } from "./rdp/rfxpool.ts";
 import {
