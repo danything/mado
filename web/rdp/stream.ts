@@ -1,7 +1,7 @@
 // mado の中継(/ws の WebSocket か /wt の WebTransport)を RDP のバイト列として読み書きする。
 // どちらもメッセージやかたまりの切れ目は RDP の PDU の切れ目と関係ない。届いたものを溜めておき、要る分だけ切り出す。
 
-import { concat } from "./bytes";
+import { concat } from "./bytes.ts";
 
 /** CredSSP などが使う読み書きの口。試験では中継の代わりに TCP をつなぐ */
 export interface ByteStream {

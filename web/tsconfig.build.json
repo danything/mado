@@ -1,0 +1,9 @@
+{
+  // exe に入れる画面 (server/Mado.csproj)。入口の 2 つから import をたどったものだけを書き出す (試験は入れない)
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "."
+  },
+  "files": ["app.ts", "rdp/rfx.worker.ts"],
+  "include": []
+}

@@ -2,13 +2,14 @@
 // rfxpool.ts の DecodeJob に id を付けたものを受け取り、{ id, rgba } か { id, error } を返す。rgba は buffer ごと渡す。
 // Progressive はタイルの状態を Worker の中に持つ。そのため rfxpool.ts の runOn で、同じタイルはいつも同じ Worker に送られる。
 
-import { type DecodeJob, decodeJob } from "./rfxpool";
+import { type DecodeJob, decodeJob } from "./rfxpool.ts";
 
 /** rfxpool.ts の DecodeJob に、返事と対応づけるための id を付けたもの */
 export type WorkerRequest = DecodeJob & { id: number };
 
 export type WorkerReply =
-  { id: number; rgba: Uint8ClampedArray } | { id: number; error: string };
+  | { id: number; rgba: Uint8ClampedArray }
+  | { id: number; error: string };
 
 // lib に WebWorker を入れると DOM と衝突するので、必要な口だけを型にする
 const ctx = self as unknown as {

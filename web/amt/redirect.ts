@@ -11,9 +11,9 @@
 //   → 0x27 制御線                               ← 0x2A 端末の出力 / 0x29 制御線 / 0x2B 生存確認
 //   → 0x28 キー入力、0x2B 生存確認(2 秒ごと)
 
-import { concat, Reader, Writer } from "../rdp/bytes";
-import type { Transport } from "../rdp/stream";
-import { digestResponse, newCnonce } from "./digest";
+import { concat, Reader, Writer } from "../rdp/bytes.ts";
+import type { Transport } from "../rdp/stream.ts";
+import { digestResponse, newCnonce } from "./digest.ts";
 
 export const MSG = {
   startRedirection: 0x10,
@@ -300,7 +300,11 @@ export class SolSession {
     // 0x27 制御線(UI Toolkit と同じ値)
     io.write(
       concat(
-        new Writer(8).u8(MSG.solControls).zeros(3).u32(s.seq++).done(),
+        new Writer(8)
+          .u8(MSG.solControls)
+          .zeros(3)
+          .u32(s.seq++)
+          .done(),
         new Uint8Array([0, 0, 0x1b, 0, 0, 0]),
       ),
     );
@@ -312,7 +316,11 @@ export class SolSession {
   private heartbeat(): void {
     if (this.closed) return;
     this.io.write(
-      new Writer(8).u8(MSG.heartbeat).zeros(3).u32(this.seq++).done(),
+      new Writer(8)
+        .u8(MSG.heartbeat)
+        .zeros(3)
+        .u32(this.seq++)
+        .done(),
     );
   }
 
@@ -357,7 +365,11 @@ export class SolSession {
   close(): void {
     if (!this.closed) {
       this.io.write(
-        new Writer(8).u8(MSG.endSol).zeros(3).u32(this.seq++).done(),
+        new Writer(8)
+          .u8(MSG.endSol)
+          .zeros(3)
+          .u32(this.seq++)
+          .done(),
       );
       this.io.write(new Uint8Array([MSG.endRedirection, 0, 0, 0]));
     }

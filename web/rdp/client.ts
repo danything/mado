@@ -1,19 +1,23 @@
 // つながったあとのセッション。届いた PDU を読んで画面とポインタに流し、入力を送る。
 // サーバーが画面を作り直す Deactivate-Reactivate にも応じる。
 
-import { AutoDetect, type NetworkInfo } from "./autodetect";
-import { parseBitmapUpdate } from "./bitmap";
-import type { Session } from "./connect";
-import { Reassembler, UPDATE } from "./fastpath";
-import * as input from "./input";
-import * as mcs from "./mcs";
-import * as pdu from "./pdu";
-import * as pointer from "./pointer";
-import type { TilePool } from "./rfxpool";
-import { StreamClosed } from "./stream";
-import { SurfaceRenderer } from "./surface";
-import { ChannelAssembler, SHOW_PROTOCOL, splitChannelData } from "./vchannel";
-import * as x224 from "./x224";
+import { AutoDetect, type NetworkInfo } from "./autodetect.ts";
+import { parseBitmapUpdate } from "./bitmap.ts";
+import type { Session } from "./connect.ts";
+import { Reassembler, UPDATE } from "./fastpath.ts";
+import * as input from "./input.ts";
+import * as mcs from "./mcs.ts";
+import * as pdu from "./pdu.ts";
+import * as pointer from "./pointer.ts";
+import type { TilePool } from "./rfxpool.ts";
+import { StreamClosed } from "./stream.ts";
+import { SurfaceRenderer } from "./surface.ts";
+import {
+  ChannelAssembler,
+  SHOW_PROTOCOL,
+  splitChannelData,
+} from "./vchannel.ts";
+import * as x224 from "./x224.ts";
 
 const CHANNEL_OPTION_SHOW_PROTOCOL = 0x00200000;
 

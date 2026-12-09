@@ -2,7 +2,7 @@
 // 主の絵と補助の絵を、面ごとの YUV444 に重ねる。主の絵は YUV420 そのもの。補助の絵は、4:4:4 にするのに足りない色差を YUV420 の形に詰めたもの。
 // 並べ方と色差の戻し方は FreeRDP の prim_YUV.c(general_LumaToYUV444・ChromaV1ToYUV444・ChromaV2ToYUV444・ChromaFilter)と同じ。
 
-import type { Rect } from "./gfx";
+import type { Rect } from "./gfx.ts";
 
 /** 復号した YUV420 の 1 枚。I420 の 3 面。width / height は面の大きさで、切り取る前の符号化の大きさのこともある */
 export type Yuv420 = {

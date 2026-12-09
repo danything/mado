@@ -1,11 +1,10 @@
 // RDCleanPath の応答の読み取りと、エラーの伝え方の試験。
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, fromHex } from "./bytes";
-import * as der from "./der";
-import { readResponse } from "./rdcleanpath";
-import type { WsStream } from "./stream";
+import { describe, expect, test } from "../testing.ts";
+import { concat, fromHex } from "./bytes.ts";
+import * as der from "./der.ts";
+import { readResponse } from "./rdcleanpath.ts";
+import type { WsStream } from "./stream.ts";
 
 function streamOf(b: Uint8Array): WsStream {
   let rest = b;

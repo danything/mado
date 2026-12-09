@@ -1,7 +1,7 @@
 // Fast-Path の出力([MS-RDPBCGR] 2.2.9.1.2)。1 つの PDU に複数の更新が入り、大きな更新は断片に分かれて来る。
 
-import { concat, Reader } from "./bytes";
-import type { Bulk } from "./mppc";
+import { concat, Reader } from "./bytes.ts";
+import type { Bulk } from "./mppc.ts";
 
 export const UPDATE = {
   ORDERS: 0x0,

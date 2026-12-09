@@ -1,7 +1,7 @@
 // 動的仮想チャネル drdynvc([MS-RDPEDYC])と、その上の DisplayControl([MS-RDPEDISP])。
 // drdynvc は静的チャネルの 1 つで、サーバーの求めで名前つきの動的チャネルを開く。
 
-import { concat, Reader, Writer } from "./bytes";
+import { concat, Reader, Writer } from "./bytes.ts";
 
 const CMD = {
   CREATE: 0x01,

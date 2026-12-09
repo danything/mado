@@ -1,8 +1,8 @@
 // NTLMv2([MS-NLMP])。CredSSP の中で使う。Kerberos には対応せず、ローカル アカウントと NTLM で認証する。
 // NEGOTIATE → CHALLENGE → AUTHENTICATE(MIC 付き)のあと、署名と封印(RC4)で pubKeyAuth と資格情報を包む。
 
-import { concat, equal, Reader, utf16le, Writer } from "./bytes";
-import { hmacMd5, md4, md5, random, Rc4 } from "./crypto";
+import { concat, equal, Reader, utf16le, Writer } from "./bytes.ts";
+import { hmacMd5, md4, md5, random, Rc4 } from "./crypto.ts";
 
 const SIGNATURE = new TextEncoder().encode("NTLMSSP\0");
 

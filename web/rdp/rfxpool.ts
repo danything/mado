@@ -1,13 +1,10 @@
 // 画面の復号を受け持つところ。RemoteFX のタイル、旧ビットマップ、GFX の Progressive のタイルを復号する。ブラウザでは Web Worker のプールを使い、メインスレッドを塞がずに複数のコアで並列に復号する。
 // 試験のときや Worker を作れない環境では、同じ形のままその場で復号する。
 
-import { type BitmapJob, decodeBitmap } from "./bitmap";
-import { type ProgressiveTileJob, ProgressiveTiles } from "./progressive";
-import { decodeTile } from "./rfx";
-import type { WorkerReply, WorkerRequest } from "./rfx.worker";
-
-/** 束ねた Worker の URL。ビルド(tools/build-web.ts)が差し込む。試験などビルドしていない環境では未定義 */
-declare const __RFX_WORKER__: string | undefined;
+import { type BitmapJob, decodeBitmap } from "./bitmap.ts";
+import { type ProgressiveTileJob, ProgressiveTiles } from "./progressive.ts";
+import { decodeTile } from "./rfx.ts";
+import type { WorkerReply, WorkerRequest } from "./rfx.worker.ts";
 
 type TileData = [Uint8Array, Uint8Array, Uint8Array];
 type TileQuant = [number[], number[], number[]];
@@ -99,11 +96,8 @@ class WorkerPool implements TilePool {
   /** Worker を作れなければ例外を投げる */
   constructor(size: number) {
     for (let i = 0; i < size; i++) {
-      // ビルドしたものなら束ねた Worker の URL を使う。試験や開発ではソースのまま
-      const url =
-        typeof __RFX_WORKER__ === "string"
-          ? __RFX_WORKER__
-          : new URL("./rfx.worker.ts", import.meta.url);
+      // tsc が書き出した隣の rfx.worker.js(import の .ts は tsc が .js に直すが、URL の文字列は直さない)
+      const url = new URL("./rfx.worker.js", import.meta.url);
       const worker = new Worker(url, { type: "module" });
       const slot: Slot = { worker, busy: 0 };
       worker.onmessage = (e: MessageEvent<WorkerReply>) =>

@@ -1,15 +1,14 @@
 // ビットマップの復号と Fast-Path の断片の組み立ての試験。
 
-import { describe, expect, test } from "bun:test";
-
+import { describe, expect, test } from "../testing.ts";
 import {
   decodeBitmap,
   decodePlanar,
   parseBitmapUpdate,
   rleDecompress,
-} from "./bitmap";
-import { fromHex, hex, Writer } from "./bytes";
-import { Reassembler, UPDATE } from "./fastpath";
+} from "./bitmap.ts";
+import { fromHex, hex, Writer } from "./bytes.ts";
+import { Reassembler, UPDATE } from "./fastpath.ts";
 
 describe("生のビットマップ", () => {
   test("16bpp は下の行から並んでいて、RGB565 を RGBA にする", () => {

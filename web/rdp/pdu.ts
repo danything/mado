@@ -1,8 +1,8 @@
 // 接続の手順([MS-RDPBCGR] 1.3.1.1)で使う PDU。Client Info、ライセンス、Share Control / Share Data、能力セット。
 
-import { fromHex, Reader, Writer } from "./bytes";
-import { keyboardSubType, keyboardType } from "./mcs";
-import { type Bulk, PACKET_COMPR_TYPE_64K } from "./mppc";
+import { fromHex, Reader, Writer } from "./bytes.ts";
+import { keyboardSubType, keyboardType } from "./mcs.ts";
+import { type Bulk, PACKET_COMPR_TYPE_64K } from "./mppc.ts";
 
 /** MCS のユーザー ID のうち、サーバー(Share Control の出し元)は 1002 */
 export const SERVER_ID = 0x03ea;

@@ -1,9 +1,9 @@
 // RDCleanPath。形は server/RdCleanPath.cs と同じ。最初に X.224 の接続要求を包んで送る。
 // mado が RDP サーバーと TLS まで張ると、X.224 の接続確認とサーバーの証明書チェーンが返ってくる。
 
-import * as der from "./der";
-import type { ByteStream } from "./stream";
-import { failureMessage, parseConnectionConfirm } from "./x224";
+import * as der from "./der.ts";
+import type { ByteStream } from "./stream.ts";
+import { failureMessage, parseConnectionConfirm } from "./x224.ts";
 
 const VERSION = 3390;
 

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxfmt/configuration_schema.json",
+  // 整形 (oxfmt。web/web.targets の Lint と Format から呼ぶ)。書き方は既定 (Prettier と同じ) で、1 行は 80 桁
+  "printWidth": 80,
+  // import を並べ替える (組の分け方は既定のまま)
+  "sortImports": {},
+  // WiX の定義 (installer/mado.wxs) は書かない。.gitignore にあるもの (obj/vendor など) も見ない
+  "ignorePatterns": ["installer/"]
+}

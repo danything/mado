@@ -2,8 +2,8 @@
 // その結果で GFX / H.264 の画質とフレームの間隔を変える。クライアントは問われたものに答え、最後に届いた結果を覚えておく。
 // 測るのは、つなぐ途中のライセンスのあと Demand Active の前と、つないだあと(continuous)。
 
-import { concat, Reader, Writer } from "./bytes";
-import { securityHeader } from "./pdu";
+import { concat, Reader, Writer } from "./bytes.ts";
+import { securityHeader } from "./pdu.ts";
 
 /** Basic Security Header の flags。サーバーの要求とクライアントの応答 */
 export const SEC_AUTODETECT_REQ = 0x1000;

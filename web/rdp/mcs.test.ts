@@ -1,13 +1,12 @@
 // X.224 / MCS の試験。実機で取った応答や、よく知られたバイト列と突き合わせる。
-// 実行: bun test
+// 実行: dotnet run --project tests/web
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, fromHex, hex, Writer } from "./bytes";
-import * as der from "./der";
-import * as mcs from "./mcs";
-import type { ByteStream } from "./stream";
-import * as x224 from "./x224";
+import { describe, expect, test } from "../testing.ts";
+import { concat, fromHex, hex, Writer } from "./bytes.ts";
+import * as der from "./der.ts";
+import * as mcs from "./mcs.ts";
+import type { ByteStream } from "./stream.ts";
+import * as x224 from "./x224.ts";
 
 function fakeStream(b: Uint8Array): ByteStream {
   let rest = b;

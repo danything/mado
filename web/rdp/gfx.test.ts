@@ -1,10 +1,9 @@
 // GFX と ClearCodec の試験。PDU、流れ、キャッシュ、Frame Acknowledge、AVC420 を見る。描画と H.264 の復号は偽物を使う。
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, fromHex, hex, Writer } from "./bytes";
-import { ClearDecoder, rlex } from "./clearcodec";
-import type { DynamicChannel } from "./dvc";
+import { describe, expect, test } from "../testing.ts";
+import { concat, fromHex, hex, Writer } from "./bytes.ts";
+import { ClearDecoder, rlex } from "./clearcodec.ts";
+import type { DynamicChannel } from "./dvc.ts";
 import {
   alphaCodec,
   type AvcDecoder,
@@ -22,10 +21,10 @@ import {
   parseCapsConfirm,
   type Rect,
   splitPdus,
-} from "./gfx";
-import { type DecodeJob, decodeJob, type TilePool } from "./rfxpool";
-import type { Yuv420, Yuv444Target } from "./yuv444";
-import { segmentedUncompressed } from "./zgfx";
+} from "./gfx.ts";
+import { type DecodeJob, decodeJob, type TilePool } from "./rfxpool.ts";
+import type { Yuv420, Yuv444Target } from "./yuv444.ts";
+import { segmentedUncompressed } from "./zgfx.ts";
 
 const pdu = (cmd: number, body: Uint8Array) =>
   new Writer()

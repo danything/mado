@@ -1,11 +1,11 @@
 // ブラウザの画面。canvas に描き、ポインタは CSS の cursor で出す。キーとマウスは RDP の入力にする。
 // 指の操作は、相手がタッチの入力(rdpei.ts)を受けるならタッチとして送り、受けないなら touch.ts でマウスとホイールにする。
 
-import type { RdpClient, Screen } from "./client";
-import * as input from "./input";
-import type { Cursor } from "./pointer";
-import type { TouchInput } from "./rdpei";
-import { type TouchAction, TouchGestures } from "./touch";
+import type { RdpClient, Screen } from "./client.ts";
+import * as input from "./input.ts";
+import type { Cursor } from "./pointer.ts";
+import type { TouchInput } from "./rdpei.ts";
+import { type TouchAction, TouchGestures } from "./touch.ts";
 
 /** canvas の矩形の左上からの距離を、RDP の座標にする。矩形は fit で拡縮したあとの表示の大きさ */
 export function toRdpPoint(

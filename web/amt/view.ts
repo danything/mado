@@ -3,14 +3,19 @@
 // AMT のユーザー名とパスワードは、この画面ではメモリに置くだけで、mado への送信はしない(Digest の応答はブラウザが計算する)。
 // 保存は、つなぐ前の画面で「この端末に保存する」を選んだときだけ、ブラウザの中に暗号化して置く(saved-login.ts・app.ts)。mado には置かない。
 
-import { WsStream } from "../rdp/stream";
-import { gray, openTerminal, type Tty, type Xterm } from "../term";
-import { TwoPress } from "../two-press";
-import { LoginRequired, WsmanClient } from "./client";
-import { IderSession } from "./ider";
-import { SolSession } from "./redirect";
-import { SerialText } from "./serial-text";
-import { isOn, type PowerInfo, powerStateName, returnValueText } from "./wsman";
+import { WsStream } from "../rdp/stream.ts";
+import { gray, openTerminal, type Tty, type Xterm } from "../term.ts";
+import { TwoPress } from "../two-press.ts";
+import { LoginRequired, WsmanClient } from "./client.ts";
+import { IderSession } from "./ider.ts";
+import { SolSession } from "./redirect.ts";
+import { SerialText } from "./serial-text.ts";
+import {
+  isOn,
+  type PowerInfo,
+  powerStateName,
+  returnValueText,
+} from "./wsman.ts";
 
 export type AmtLogin = { target: string; username: string; password: string };
 

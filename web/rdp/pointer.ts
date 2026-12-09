@@ -1,6 +1,6 @@
 // マウス ポインタ([MS-RDPBCGR] 2.2.9.1.1.4)。形を RGBA にする。それを画面側が CSS の cursor にする。
 
-import { Reader } from "./bytes";
+import { Reader } from "./bytes.ts";
 
 export type Cursor = {
   width: number;

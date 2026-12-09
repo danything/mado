@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    e2e。Linux のコンテナで動かした mado に、headless の Chromium と HttpClient でつなぐ。手で動かすもので CI では動かさない。
+    どの組み合わせで動かすかは MADO_E2E で選ぶ(amt か wt。無ければ全部飛ばす)。動かし方は docs/amt.md と docs/rdp-client.md の「試験」:
+      AmtTests.cs            … tools/amt-e2e/run.sh の mado と、ここで立てる偽の AMT(FakeAmt.cs)
+      WebTransportTests.cs   … tools/wt-e2e/run.sh の mado と xrdp
+    偽の AMT と、ページの中で動かす AMT のクライアントは web/ の本物(amt.fixture.ts など)。試験も入れた web/ を出力の web/ に書き出して使う。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Mado.E2E</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+    <PackageReference Include="TUnit" Version="1.90.6" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <WebTsConfig>$(MSBuildThisFileDirectory)../../tsconfig.json</WebTsConfig>
+  </PropertyGroup>
+  <Import Project="../../web/web.targets" />
+  <Target Name="_WebOutDir">
+    <PropertyGroup>
+      <WebOutDir>$(MSBuildProjectDirectory)/$(OutDir)web/</WebOutDir>
+    </PropertyGroup>
+  </Target>
+  <Target Name="CompileWebForE2E" DependsOnTargets="_WebOutDir;CompileWeb" AfterTargets="Build" />
+</Project>

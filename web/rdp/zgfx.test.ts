@@ -1,10 +1,9 @@
 // ZGFX(RDP8 bulk)の伸長の試験。文字、一致、生の並びだけを使う簡単な符号化器で往復する。
 
-import { describe, expect, test } from "bun:test";
-
-import { hex } from "./bytes";
-import { segmentedUncompressed, Zgfx } from "./zgfx";
-import { BitWriter, encode, writeMatch } from "./zgfx.fixture";
+import { describe, expect, test } from "../testing.ts";
+import { hex } from "./bytes.ts";
+import { BitWriter, encode, writeMatch } from "./zgfx.fixture.ts";
+import { segmentedUncompressed, Zgfx } from "./zgfx.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
 

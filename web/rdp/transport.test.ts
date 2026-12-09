@@ -1,16 +1,15 @@
 // 中継への道の選び方(WebTransport を先に試し、だめなら WebSocket にする)と、証明書を確かめてから CredSSP に進むこと。
 
-import { describe, expect, test } from "bun:test";
-
-import { fromHex } from "./bytes";
+import { describe, expect, test } from "../testing.ts";
+import { fromHex } from "./bytes.ts";
 import {
   connect,
   openTransport,
   type TransportOpeners,
   WT_TIMEOUT_MS,
-} from "./connect";
-import * as der from "./der";
-import type { Transport } from "./stream";
+} from "./connect.ts";
+import * as der from "./der.ts";
+import type { Transport } from "./stream.ts";
 
 const fake = (name: string): Transport =>
   ({ name, close() {}, write() {} }) as unknown as Transport;

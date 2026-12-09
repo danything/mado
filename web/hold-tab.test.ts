@@ -1,6 +1,5 @@
-import { describe, expect, test } from "bun:test";
-
-import { holdTab } from "./hold-tab";
+import { holdTab } from "./hold-tab.ts";
+import { describe, expect, test } from "./testing.ts";
 
 function fakeWindow(keyboard?: object) {
   const listeners = new Map<string, EventListener>();

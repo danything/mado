@@ -160,10 +160,14 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
 
 ## 試験
 
-- `bun test web/amt`: Digest(RFC 2617 の例)、WS-Man の封筒と返事、偽の AMT(`web/amt/amt.fixture.ts`)とのリダイレクトと SOL、IDE-R(OPEN_SESSION、TEST_UNIT_READY・READ_CAPACITY・緩衝より大きい READ_10・範囲の外の読み出し・PING)、起動の設定の手順
-- `bun test web/saved-login.test.ts`: パスワードの保存(保存・読み出し・上書き・消去・先と種類ごとの分離・置いたものに平文が無く鍵を取り出せないこと・使えない環境)。WebCrypto は bun のもの、IndexedDB は fake-indexeddb(下の「IndexedDB の偽物を選んだ理由」)。`bun test web/two-press.test.ts`: 2 回押しと、1 回押しの「電源オン」
+画面の単体テストは `dotnet run --project tests/web`(試験を tsc で書き出し、Chromium で動かす。初めての前に Chromium を入れる。`tests/web/Mado.Web.Tests.csproj` の頭)。
+
+- `web/amt/*.test.ts`: Digest(RFC 2617 の例)、WS-Man の封筒と返事、偽の AMT(`web/amt/amt.fixture.ts`)とのリダイレクトと SOL、IDE-R(OPEN_SESSION、TEST_UNIT_READY・READ_CAPACITY・緩衝より大きい READ_10・範囲の外の読み出し・PING)、起動の設定の手順
+- `web/saved-login.test.ts`: パスワードの保存(保存・読み出し・上書き・消去・先と種類ごとの分離・置いたものに平文が無く鍵を取り出せないこと・使えない環境)。WebCrypto と IndexedDB はブラウザの本物(下の「IndexedDB」)。`web/two-press.test.ts`: 2 回押しと、1 回押しの「電源オン」
 - `dotnet run --project tests/Mado.Tests.csproj`: 設定、WS-Man の中継(Digest を確かめる偽の AMT)、SOL の中継、トークンと先の種類
-- `tools/amt-e2e/`: Linux のコンテナで mado(`tls: off`)と偽の AMT を動かし、本物の `web/amt` のクライアントで電源と SOL を試す(`e2e.ts`)。`ui.cjs` は headless の Chromium で画面を操作し、`out/` に画面を残す。
+- e2e(`tests/e2e/AmtTests.cs`、`MADO_E2E=amt` のときだけ動く): Linux のコンテナで mado(`tls: off`、`tools/amt-e2e/run.sh`)を動かし、もう 1 つのコンテナ(`tools/amt-e2e/e2e.sh`)が偽の AMT(`amt.test`)を立てて試す。
+  偽の AMT の中身は単体テストと同じ `amt.fixture.ts` で、Chromium のページの中で動かし、16992(WS-Man)と 16994(リダイレクト)の待ち受けからつなぐ(`tests/e2e/FakeAmt.cs`)。
+  `Api` は本物の `web/amt` のクライアントをページの中で動かして電源と SOL・IDE-R を試し、Origin・ログイン・先の種類の確かめは HttpClient で見る。`Ui` は headless の Chromium で画面を操作し、`out/` に画面を残す。
   電源は、「電源オン」が 1 回押しで入ることと、強制電源オフが 2 回押しのままであることを見る。
   パスワードの保存は、違うパスワードを保存しないこと、つながると保存して次から欄に入ること(自動ではつながない)、IndexedDB に平文が無く鍵を取り出せないこと、ほかの先に持ち越さないこと、保存したもので断られたら 1 度でやめて入れ直さないこと、上書き、「保存を消去」、チェックを外してつなぐと消えること、ログアウトで消えることを見る。
   試験の mado は http なので、そのままの Chromium には WebCrypto が無い。まずそのまま開いて、チェックが出ずに AMT を開けることを見てから、`--unsafely-treat-insecure-origin-as-secure` を付けた Chromium で保存を試す。
@@ -171,26 +175,17 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
 
 ```powershell
 wslc network create amtnet   # 「address pool」で失敗したら --subnet 10.231.77.0/24 などを付ける
-wslc run --rm -v "${PWD}:/app" -w /app oven/bun:1 bun run build:web
-wslc run -d --rm --name amt --network amtnet --network-alias amt.test -v "${PWD}:/app" -w /app oven/bun:1 bun tools/amt-e2e/fake-amt.ts
 wslc run -d --rm --name mado-amt --network amtnet --network-alias mado.test -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/run.sh
-wslc run --rm --network amtnet -v "${PWD}:/app" -w /app oven/bun:1 bun tools/amt-e2e/e2e.ts
-wslc run --rm --network amtnet -v "${PWD}:/src" -w /tmp mcr.microsoft.com/playwright:v1.64.1-noble sh -c "npm i playwright@1.64.1 >/dev/null 2>&1 && NODE_PATH=/tmp/node_modules node /src/tools/amt-e2e/ui.cjs"
+# mado が「http で待ち受け」と出してから(wslc logs mado-amt)
+wslc run --rm --network amtnet --network-alias amt.test -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/e2e.sh
 ```
 
 本物の AMT では試していないところ: SOL の終わり方(0x22 と 0x12 を送ってから閉じる)、TLS(16993 / 16995)、OS のシャットダウンと再起動(12 / 14)、IDE-R(偽の AMT は BIOS の読み出しの一部だけをまねる。本物の BIOS は MODE SENSE・READ_TOC・GET_CONFIGURATION なども送る)。
 
-### IndexedDB の偽物を選んだ理由
+### IndexedDB
 
-bun には WebCrypto(`crypto.subtle`)はあるが IndexedDB が無い。パスワードの保存の単体テストに偽物が要るので、2026-11-11 に比べた(版と大きさは npm の registry)。
-
-| 候補                                                              | 最新                | ライセンス        | 大きさ(展開後) | 依存           | 結論                                                                                                               |
-| ----------------------------------------------------------------- | ------------------- | ----------------- | -------------- | -------------- | ------------------------------------------------------------------------------------------------------------------ |
-| **[fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB)** | 6.2.8(2026-11 更新) | Apache-2.0        | 0.35MB         | なし           | 採用(devDependencies)。メモリの中だけの実装。bun 1.4.4 で、取り出せない CryptoKey を置いて読み戻せることを確かめた |
-| [indexeddbshim](https://github.com/indexeddbshim/IndexedDBShim)   | 19.0.7(2026-10)     | MIT か Apache-2.0 | 10.8MB         | WebSQL(SQLite) | 大きく、SQLite のネイティブの部品が要る。試験の偽物には重い                                                        |
-| 自分で書く(保存の層を挟んで、試験では Map に差し替える)           | -                   | -                 | -              | なし           | 依存は増えないが、IndexedDB を呼ぶところ(transaction・鍵の置き方)を単体テストで通せなくなる                        |
-
-画面(exe)には入らない。使うのは `web/saved-login.test.ts` だけ。
+単体テストは Chromium で動くので、WebCrypto と IndexedDB は本物を使う(前は bun で動かしていて IndexedDB が無く、fake-indexeddb を使っていた)。
+試験ごとに空の場所が要るので、`web/saved-login.test.ts` の `freshIndexedDB()` がデータベースの名前の頭を変えて分ける。ファイルごとにブラウザのコンテキストも分ける(`tests/web/WebTests.cs`)。
 
 ### IDE-R で起動しないとき
 

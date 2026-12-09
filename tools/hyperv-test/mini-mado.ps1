@@ -1,12 +1,12 @@
-# 試験用の小さな mado(ホストで動かす)。画面(dist/web)を配り、/ws で本物の中継(server/Relay.cs をそのままコンパイル)を通して
+# 試験用の小さな mado(ホストで動かす)。画面(server のビルドが書き出した web/)を配り、/ws で本物の中継(server/Relay.cs をそのままコンパイル)を通して
 # Hyper-V の試験用 VM の RDP へつなぐ。OIDC のログインは無い(localhost だけで待つ)。ブラウザで http://localhost:<Port>/ を開く。
 #   pwsh -File tools/hyperv-test/mini-mado.ps1 -Target 172.22.x.x
-# 先に `bun run build:web` で dist/web を作っておく(wslc の oven/bun でよい)
+# 先に `dotnet build server` で server/obj/Debug/net11.0/web を作っておく(wslc の mcr.microsoft.com/dotnet/sdk:11.0 でよい)
 param([Parameter(Mandatory)][string]$Target, [int]$TargetPort = 3389, [int]$Port = 8790)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
-$web = Join-Path $repo 'dist/web'
-if (-not (Test-Path (Join-Path $web 'index.html'))) { throw "$web が無い(先に bun run build:web)" }
+$web = Join-Path $repo 'server/obj/Debug/net11.0/web'
+if (-not (Test-Path (Join-Path $web 'index.html'))) { throw "$web が無い(先に dotnet build server)" }
 
 # 中継は本物のコードを使う。internal なので、同じアセンブリに公開の入口を足す
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "mini-mado-$PID"
@@ -39,7 +39,7 @@ $files = @((Join-Path $tmp 'mini.cs')) + ('Der.cs', 'RdCleanPath.cs', 'Relay.cs'
 Add-Type -Path $files -CompilerOptions "-nullable:enable"
 Remove-Item -Recurse -Force $tmp
 
-$types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml'; '.woff2' = 'font/woff2' }
+$types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.mjs' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml'; '.woff2' = 'font/woff2' }
 $listener = [Net.HttpListener]::new()
 $listener.Prefixes.Add("http://localhost:$Port/")
 $listener.Start()

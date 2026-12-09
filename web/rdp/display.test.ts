@@ -1,9 +1,8 @@
 // 表示上の位置から RDP の座標への変換、fit、指の操作の試験。DOM は使わず、指の操作は偽の canvas で試す。
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, Reader, Writer } from "./bytes";
-import type { RdpClient } from "./client";
+import { describe, expect, test } from "../testing.ts";
+import { concat, Reader, Writer } from "./bytes.ts";
+import type { RdpClient } from "./client.ts";
 import {
   bindInput,
   blitReplace,
@@ -12,7 +11,7 @@ import {
   lowLatencyCanvas,
   syncModifiers,
   toRdpPoint,
-} from "./display";
+} from "./display.ts";
 import {
   EVENTID,
   PROTOCOL,
@@ -22,7 +21,7 @@ import {
   TOUCH_DOWN,
   TOUCH_UP,
   TouchInput,
-} from "./rdpei";
+} from "./rdpei.ts";
 
 describe("toRdpPoint", () => {
   const rect = { left: 100, top: 50, width: 640, height: 360 };

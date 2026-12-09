@@ -1,10 +1,9 @@
 // 接続の PDU と TSRequest の試験。Share Data の並びは、実際のクライアントが送る Synchronize / Control / Font List と同じ。
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, fromHex, hex } from "./bytes";
-import { parseTsRequest, writeTsRequest } from "./credssp";
-import * as pdu from "./pdu";
+import { describe, expect, test } from "../testing.ts";
+import { concat, fromHex, hex } from "./bytes.ts";
+import { parseTsRequest, writeTsRequest } from "./credssp.ts";
+import * as pdu from "./pdu.ts";
 
 describe("Share Data", () => {
   const user = 1007;

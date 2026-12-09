@@ -1,8 +1,7 @@
 // 更新のあと、開いたままのページを読み直す(stale.ts)の試験。DOM は使わず、偽の事件の先とタイマーで試す。
 
-import { describe, expect, test } from "bun:test";
-
-import { CHECK_MS, type StaleDeps, watchStale } from "./stale";
+import { CHECK_MS, type StaleDeps, watchStale } from "./stale.ts";
+import { describe, expect, test } from "./testing.ts";
 
 function setup(over: Partial<StaleDeps> & { server?: string } = {}) {
   const log: string[] = [];

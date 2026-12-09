@@ -2,8 +2,8 @@
 // 残差(residual)、帯(bands。縦の棒 vBar のキャッシュを使う)、サブコーデック(生 / NSCodec / RLEX)の順に重ねて描く。
 // グリフのキャッシュと vBar のキャッシュはセッションを通して持つので、1 つの ClearDecoder を使い続ける。
 
-import { MAX_PIXELS } from "./bitmap";
-import { Reader } from "./bytes";
+import { MAX_PIXELS } from "./bitmap.ts";
+import { Reader } from "./bytes.ts";
 
 const FLAG_GLYPH_INDEX = 0x01;
 const FLAG_GLYPH_HIT = 0x02;
@@ -24,7 +24,8 @@ export class ClearDecoder {
   private vBarCursor = 0;
   private shortVBarCursor = 0;
   private glyphs: (
-    { w: number; h: number; rgba: Uint8ClampedArray } | undefined
+    | { w: number; h: number; rgba: Uint8ClampedArray }
+    | undefined
   )[] = new Array(GLYPH_STORAGE);
   /** 知らないサブコーデックが来た回数。診断用 */
   unsupported = 0;

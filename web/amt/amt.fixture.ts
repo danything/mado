@@ -1,10 +1,10 @@
 // 試験用の偽の Intel AMT。WS-Man(Digest、列挙、電源の操作)と、リダイレクト(Digest、SOL)の最低限だけを話す。
-// bun test と tools/amt-e2e で使う。本物の AMT の返事の形は Intel の AMT SDK と UI Toolkit に合わせた。
+// 画面の単体テストと e2e(tests/e2e の偽の AMT)で使う。本物の AMT の返事の形は Intel の AMT SDK と UI Toolkit に合わせた。
 
-import { concat, Reader, Writer } from "../rdp/bytes";
-import { StreamClosed, type Transport } from "../rdp/stream";
-import { digestResponse, parseDigestParams } from "./digest";
-import { AUTH, MSG, REDIRECT_URI } from "./redirect";
+import { concat, Reader, Writer } from "../rdp/bytes.ts";
+import { StreamClosed, type Transport } from "../rdp/stream.ts";
+import { digestResponse, parseDigestParams } from "./digest.ts";
+import { AUTH, MSG, REDIRECT_URI } from "./redirect.ts";
 
 export const FAKE = {
   username: "admin",
@@ -610,7 +610,7 @@ export async function serveIder(
   return { blocks, read, outOfRangeSense, pong };
 }
 
-/** 偽の AMT のリダイレクトの口。最初の 8 バイトで SOL か IDE-R かを見て分ける(tools/amt-e2e/fake-amt.ts) */
+/** 偽の AMT のリダイレクトの口。最初の 8 バイトで SOL か IDE-R かを見て分ける(tests/e2e/FakeAmt.cs) */
 export async function serveAny(
   io: Transport,
   o: FakeRedirectOptions = {},

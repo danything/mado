@@ -1,7 +1,7 @@
 // RemoteFX([MS-RDPRFX])。Sync、Codec Versions、Channels、Context、Frame Begin、Region、Tileset、Frame End のストリームを読み、
 // 64x64 のタイルを復号して RGBA にする。タイルは RLGR、サブバンドの並べ替え、LL3 の差分、逆量子化、3 段の逆 DWT、YCbCr から RGB への変換の順に復号する。
 
-import { Reader } from "./bytes";
+import { Reader } from "./bytes.ts";
 
 export const TILE = 64;
 const TILE_PIXELS = TILE * TILE;

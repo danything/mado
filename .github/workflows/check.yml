@@ -13,49 +13,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        # bun fmt (bun run lint) は 1.4.4 から
-        with:
-          bun-version: 1.4.5
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.100
+      # obj/vendor は web/web.targets が取って確かめた tsc・oxlint・oxfmt・xterm.js・Blades CSS(印があれば取り直さない)
       - uses: actions/cache@v6
         with:
           path: |
-            ~/.bun/install/cache
             ~/.nuget/packages
-          key: check-${{ runner.os }}-${{ hashFiles('bun.lock', '**/*.csproj') }}
+            obj/vendor
+          key: check-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets') }}
           restore-keys: check-${{ runner.os }}-
-      - run: bun i --frozen-lockfile
-      - run: bun run lint
-      - run: bunx tsc --noEmit
-      - run: bun test web
-      # 画面を先に作る(server が exe に埋め込む)
-      - run: bun run build:web
-      # TUnit はテストプロジェクト自体が実行ファイル
+      # lint と整形(oxlint と oxfmt --check。直さず、差分があれば落とす)
+      - run: dotnet msbuild server/Mado.csproj -t:Lint -nologo
+      # TUnit はテストプロジェクト自体が実行ファイル。server のビルドで画面も tsc で書き出す(型が合わなければ落ちる)
       - run: dotnet run --project tests/Mado.Tests.csproj
+      # 画面の試験(web/**/*.test.ts)。試験も入れて tsc で書き出し、Chromium で動かす
+      - run: dotnet build tests/web/Mado.Web.Tests.csproj
+      - run: pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install --with-deps chromium
+      - run: dotnet run --project tests/web/Mado.Web.Tests.csproj --no-build
+      # e2e(tests/e2e)はコンテナで手で動かす(README)。ここではビルドが通ることだけ見る
+      - run: dotnet build tests/e2e/Mado.E2E.csproj
 
   # Windows 用の exe(Native AOT)と MSI が作れること。作ったものは捨てる(配るのは release.yml)
   package:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.100
       - uses: actions/cache@v6
         with:
           path: |
-            ~/.bun/install/cache
             ~/.nuget/packages
             ~/.dotnet/tools
             ~/.wix
-          key: package-${{ runner.os }}-${{ hashFiles('bun.lock', '**/*.csproj') }}-wix5.0.2
+            obj/vendor
+          key: package-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets') }}-wix5.0.2
           restore-keys: package-${{ runner.os }}-
-      - run: bun i --frozen-lockfile
-      - run: bun run build:web
+      # oxlint と oxfmt の Windows の zip を取って sha256 を確かめ、System32 の tar で開けること(lint そのものは check で回す)
+      - run: dotnet msbuild server/Mado.csproj -t:FetchWebLintTools -nologo
       # Windows でも試験を回す(CNG など、Linux と違うところで落ちることがある)
       - run: dotnet run --project tests/Mado.Tests.csproj
       - run: dotnet publish server/Mado.csproj -c Release -r win-x64 -o publish

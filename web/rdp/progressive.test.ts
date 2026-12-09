@@ -1,17 +1,16 @@
 // RemoteFX Progressive の試験。量子化の並び、SRL、最初の段(外挿と通常の逆 DWT)、Region の矩形での切り取り、差分、upgrade を見る。
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, Writer } from "./bytes";
+import { describe, expect, test } from "../testing.ts";
+import { concat, Writer } from "./bytes.ts";
 import {
   parseProgressive,
   parseProgressiveQuant,
   ProgressiveFrame,
   ProgressiveTiles,
   srlValues,
-} from "./progressive";
-import type { TilePart } from "./rfx";
-import { rlgrEncode } from "./rfx.fixture";
+} from "./progressive.ts";
+import { rlgrEncode } from "./rfx.fixture.ts";
+import type { TilePart } from "./rfx.ts";
 
 /** その場で復号する。gfx.ts と同じく ProgressiveTiles で復号し、ProgressiveFrame で切る。フレームは PDU ごとに始め直す */
 class Decoder {

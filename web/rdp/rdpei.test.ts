@@ -1,11 +1,10 @@
 // タッチの入力([MS-RDPEI])の試験。可変長の整数は仕様の例で、PDU は自分で組んだバイト列で確かめる
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, fromHex, hex, Reader, Writer } from "./bytes";
-import { attachChannels } from "./channels";
-import type { RdpClient } from "./client";
-import { DynamicChannels } from "./dvc";
+import { describe, expect, test } from "../testing.ts";
+import { concat, fromHex, hex, Reader, Writer } from "./bytes.ts";
+import { attachChannels } from "./channels.ts";
+import type { RdpClient } from "./client.ts";
+import { DynamicChannels } from "./dvc.ts";
 import {
   chooseVersion,
   CONTACT_FLAG,
@@ -33,7 +32,7 @@ import {
   writeU2,
   writeU4,
   writeU8,
-} from "./rdpei";
+} from "./rdpei.ts";
 
 const enc = (f: (w: Writer, v: number) => void, v: number) => {
   const w = new Writer(8);
@@ -465,7 +464,8 @@ describe("attachChannels のタッチ", () => {
     const client = {
       sendChannel: (_name: string, d: Uint8Array) => sent.push(d),
       onChannel: undefined as
-        ((name: string, data: Uint8Array) => void) | undefined,
+        | ((name: string, data: Uint8Array) => void)
+        | undefined,
     };
     const ch = attachChannels(client as unknown as RdpClient, () => {}, {
       touch,

@@ -3,21 +3,21 @@
 // サーバーからの PDU は ZGFX で包まれて来る。こちらから送る Caps と Frame Acknowledge は包まない。
 // 描画は GfxOps に任せる。ブラウザでは canvas、試験では偽物を使う。H.264 の復号は AvcDecoder に任せる。ブラウザでは VideoDecoder を使う。
 
-import { bgraToRgba, decodePlanar } from "./bitmap";
-import { Reader, Writer } from "./bytes";
-import { ClearDecoder } from "./clearcodec";
-import type { DynamicChannel, DynamicHandler } from "./dvc";
-import { FrameLatency, gfxTimestampMs } from "./latency";
+import { bgraToRgba, decodePlanar } from "./bitmap.ts";
+import { Reader, Writer } from "./bytes.ts";
+import { ClearDecoder } from "./clearcodec.ts";
+import type { DynamicChannel, DynamicHandler } from "./dvc.ts";
+import { FrameLatency, gfxTimestampMs } from "./latency.ts";
 import {
   parseProgressive,
   ProgressiveFrame,
   type ProgressiveMessage,
   ProgressiveTiles,
-} from "./progressive";
-import { cutTile, decodeStream } from "./rfx";
-import type { TilePool } from "./rfxpool";
-import { type Yuv420, Yuv444, type Yuv444Target } from "./yuv444";
-import { Zgfx } from "./zgfx";
+} from "./progressive.ts";
+import { cutTile, decodeStream } from "./rfx.ts";
+import type { TilePool } from "./rfxpool.ts";
+import { type Yuv420, Yuv444, type Yuv444Target } from "./yuv444.ts";
+import { Zgfx } from "./zgfx.ts";
 
 export const GRAPHICS = "Microsoft::Windows::RDS::Graphics";
 
@@ -274,7 +274,8 @@ type GfxPdu = { cmd: number; body: Uint8Array };
 
 /** Worker に先に頼んだ Progressive の復号 */
 type Prefetched =
-  { msg: ProgressiveMessage; rgba: Uint8ClampedArray[] } | { error: unknown };
+  | { msg: ProgressiveMessage; rgba: Uint8ClampedArray[] }
+  | { error: unknown };
 
 /** 伸長したデータに並ぶ PDU を切り出す */
 export function splitPdus(data: Uint8Array): GfxPdu[] {

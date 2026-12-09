@@ -1,13 +1,19 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-
-import { MIN_SECOND_MS, TwoPress } from "./two-press";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "./testing.ts";
+import { MIN_SECOND_MS, TwoPress } from "./two-press.ts";
 
 type Action = { key: string; label: string; once?: boolean };
 const ON: Action = { key: "on", label: "電源オン", once: true };
 const OFF: Action = { key: "off", label: "強制電源オフ" };
 const RESET: Action = { key: "reset", label: "強制再起動" };
 
-/** bun には DOM が無いので、TwoPress が触るところだけの偽物 */
+/** TwoPress が触るところだけの偽物(本物のボタンを置かずに、時間と押した回数だけを試す) */
 function setup() {
   const buttons = [ON, OFF, RESET].map((a) => ({
     dataset: { power: a.key } as Record<string, string>,

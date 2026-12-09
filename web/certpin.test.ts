@@ -1,5 +1,3 @@
-import { describe, expect, test } from "bun:test";
-
 import {
   decide,
   fingerprint,
@@ -7,9 +5,10 @@ import {
   parsePins,
   pin,
   serializePins,
-} from "./certpin";
-import { fromHex } from "./rdp/bytes";
-import * as der from "./rdp/der";
+} from "./certpin.ts";
+import { fromHex } from "./rdp/bytes.ts";
+import * as der from "./rdp/der.ts";
+import { describe, expect, test } from "./testing.ts";
 
 describe("RDP サーバーの証明書を覚える", () => {
   test("指紋は大文字の 16 進を : でつなぐ", () => {

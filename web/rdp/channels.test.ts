@@ -1,17 +1,16 @@
 // 静的チャネルの断片、drdynvc、DisplayControl、クリップボードの試験。
 
-import { describe, expect, test } from "bun:test";
-
-import { concat, fromHex, hex, Writer } from "./bytes";
-import * as cliprdr from "./cliprdr";
+import { describe, expect, test } from "../testing.ts";
+import { concat, fromHex, hex, Writer } from "./bytes.ts";
+import * as cliprdr from "./cliprdr.ts";
 import {
   clampMonitorSize,
   DISPLAYCONTROL,
   DisplayControl,
   DynamicChannels,
   monitorLayout,
-} from "./dvc";
-import { ChannelAssembler, CHUNK_SIZE, splitChannelData } from "./vchannel";
+} from "./dvc.ts";
+import { ChannelAssembler, CHUNK_SIZE, splitChannelData } from "./vchannel.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
 

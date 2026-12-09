@@ -12,6 +12,11 @@
     <PackageReference Include="TUnit" Version="1.90.6" />
   </ItemGroup>
   <ItemGroup>
+    <!-- 画面の試験と e2e は別のプロジェクト(ブラウザが要る) -->
+    <Compile Remove="web/**;e2e/**" />
+    <None Remove="web/**;e2e/**" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../server/Mado.csproj" />
   </ItemGroup>
 </Project>
