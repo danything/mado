@@ -13,7 +13,7 @@ RUN dotnet publish server/Mado.csproj -c Release -r linux-x64 -o /out -p:Version
 
 # Talos のダッシュボードと電源の操作に使う talosctl(Go の静的なバイナリ 1 つ)。公式のイメージから取り、digest で中身を固定する。
 # 版はノードの Talos と揃える(gitops の bootstrap/talos.sops.yaml)。Renovate が版と digest を一緒に上げる
-FROM ghcr.io/siderolabs/talosctl:v1.15.0-beta.1@sha256:0d065732406aba493f41f28e8c8a58d3a987b6ca5afbc31bba6f9f2a538a0c58 AS talosctl
+FROM ghcr.io/siderolabs/talosctl:v1.15.0-rc.0@sha256:db74e452fbd6a5793a3d118f6f97a27a5b61003260729909355d247e74b6a302 AS talosctl
 
 # 繋ぐのは glibc・libstdc++・OpenSSL(OIDC と ACME の TLS)と CA 証明書だけで、どれも chiseled の runtime-deps にある。
 # WebTransport の libmsquic は入れない(UDP はリバースプロキシを通らないので、コンテナでは使わない。mado.json の webtransport は false)。
