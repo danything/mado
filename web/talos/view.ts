@@ -84,6 +84,8 @@ export class TalosView {
     kernel: new LogBuffer(),
     machined: new LogBuffer(),
   };
+  /** 画面に書き出したログの版(LogBuffer.version) */
+  private readonly logShown = { kernel: -1, machined: -1 };
   private closed?: () => void;
 
   constructor(
@@ -309,15 +311,19 @@ export class TalosView {
       `scaleX(${(v / 100).toFixed(3)})`;
   }
 
-  /** ログを書き出す。いちばん下を見ていたら、下に付いていく */
+  /**
+   * ログを書き出す。1 行を 1 つの span にする(長い行は折り返し、続きを字下げして次の行と見分ける。style.css)。
+   * いちばん下を見ていたら、下に付いていく
+   */
   private flushLogs(): void {
     this.logTimer = undefined;
     for (const source of ["kernel", "machined"] as const) {
+      const buffer = this.logs[source];
+      if (this.logShown[source] === buffer.version) continue;
+      this.logShown[source] = buffer.version;
       const pre = $<HTMLElement>(`#talos-log-${source}`);
       const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
-      const text = this.logs[source].text;
-      if (pre.textContent === text) continue;
-      pre.textContent = text;
+      pre.replaceChildren(...buffer.rows.map((line) => el("span", line)));
       if (atBottom) pre.scrollTop = pre.scrollHeight;
     }
   }
@@ -326,6 +332,7 @@ export class TalosView {
   private clear(): void {
     this.logs.kernel = new LogBuffer();
     this.logs.machined = new LogBuffer();
+    this.logShown.kernel = this.logShown.machined = -1;
     for (const id of [
       "#talos-host",
       "#talos-version",

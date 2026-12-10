@@ -244,6 +244,8 @@ export const LOG_LINES = 500;
 /** ログの行を溜める。古いものから捨てる */
 export class LogBuffer {
   private lines: string[] = [];
+  /** 中身が変わるたびに増える(画面は変わったときだけ書き直す) */
+  version = 0;
   constructor(private readonly max = LOG_LINES) {}
 
   push(m: TalosLog): void {
@@ -251,10 +253,11 @@ export class LogBuffer {
     this.lines.push(...m.lines);
     if (this.lines.length > this.max)
       this.lines.splice(0, this.lines.length - this.max);
+    this.version++;
   }
 
-  get text(): string {
-    return this.lines.join("\n");
+  get rows(): readonly string[] {
+    return this.lines;
   }
 
   get length(): number {
