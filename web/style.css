@@ -816,6 +816,218 @@ dialog[open] > article {
 #talos-reopen[hidden] {
   display: none;
 }
+
+/* --- Talos のダッシュボード(talos/view.ts)-------------------------------------------------------
+ * AMT の端末と同じ黒い舞台に、Talos API から読んだ値を並べる。塗らない。強弱は順位(大きさと並ぶ順)。
+ * 主の色は線(メーター)と淡い光だけ。動きは opacity(読めない間に薄くする)と transform(メーターの長さ)だけ */
+#talos-dash {
+  --mado-fg: var(--mado-on-video);
+  --mado-muted: var(--mado-on-video-muted);
+  /* Blades(Pico)は dl・ul・table の字を --pico-color で塗るので、黒い地の上の字にする */
+  --pico-color: var(--mado-on-video);
+  /* 黒い地の上の主の色(暗いテーマの値と同じ) */
+  --talos-line: #818cf8;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-rows: auto auto auto auto minmax(16rem, 1fr);
+  gap: 1.25rem;
+  padding: 1rem 1.25rem 1.25rem;
+  color: var(--mado-on-video);
+  transition: opacity var(--mado-duration-move) var(--mado-ease);
+}
+/* 読めない間(ノードが止まっているなど)は、最後に読めた値を薄く残す */
+#talos-dash[data-state="stale"],
+#talos-dash[data-state="loading"] {
+  opacity: 0.5;
+}
+#talos-dash h2,
+#talos-dash h3,
+#talos-dash p {
+  margin: 0;
+  color: inherit;
+}
+.talos-head h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.talos-head p {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.8125rem;
+  color: var(--mado-on-video-muted);
+}
+#talos-dash h3 {
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--mado-on-video-muted);
+}
+.talos-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem 2rem;
+}
+.meter {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+.meter .label {
+  font-size: 0.8125rem;
+  color: var(--mado-on-video-muted);
+}
+.meter .value {
+  justify-self: end;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+/* メーターは 1px の地の線に、主の色の 2px の線と淡い光。長さは transform の scaleX(view.ts) */
+.meter .track {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 2px;
+  background: var(--mado-on-video-hover);
+  overflow: visible;
+}
+.meter .fill {
+  position: absolute;
+  inset: 0;
+  background: var(--talos-line);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--talos-line) 55%, transparent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--mado-duration-move) var(--mado-ease);
+}
+.meter .sub {
+  grid-column: 1 / -1;
+  font-size: 0.75rem;
+  color: var(--mado-on-video-muted);
+  font-variant-numeric: tabular-nums;
+}
+.talos-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.talos-facts dt {
+  color: var(--mado-on-video-muted);
+  font-weight: 400;
+}
+.talos-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+#talos-errors {
+  font-size: 0.8125rem;
+}
+.talos-lists,
+.talos-logs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1.25rem 2rem;
+  min-height: 0;
+}
+.talos-lists section,
+.talos-logs section {
+  min-width: 0;
+  margin: 0;
+}
+.talos-logs section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* サービス。困っているものは上に並び(rankServices)、頭に ✕。健康なものは緑の点(オンの印)。行は塗らない */
+#talos-services {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+}
+#talos-services li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(8rem, auto) minmax(5rem, auto) 1fr;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.125rem 0;
+  list-style: none;
+}
+#talos-services li::before {
+  content: "";
+}
+#talos-services li[data-ok]::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: 0.4em;
+  border-radius: 50%;
+  background: var(--mado-ok);
+}
+#talos-services li[data-trouble]::before {
+  content: "✕";
+  font-weight: 700;
+  color: var(--mado-on-video-danger);
+}
+#talos-services li[data-trouble] .id {
+  font-weight: 700;
+}
+#talos-services .state,
+#talos-services .message {
+  color: var(--mado-on-video-muted);
+}
+#talos-services .message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#talos-top {
+  width: 100%;
+  margin: 0;
+  font-size: 0.8125rem;
+  border-collapse: collapse;
+}
+#talos-top th,
+#talos-top td {
+  padding: 0.125rem 0.75rem 0.125rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+#talos-top th {
+  font-weight: 400;
+  color: var(--mado-on-video-muted);
+}
+#talos-top .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* ログ。線で区切るだけで塗らない */
+.talos-logs pre {
+  flex: 1;
+  min-height: 12rem;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0.5rem 0 0;
+  overflow: auto;
+  border-top: 1px solid var(--mado-on-video-hover);
+  border-radius: 0;
+  background: none;
+  color: var(--mado-on-video);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.talos-logs pre:focus-visible {
+  outline: 2px solid var(--talos-line);
+  outline-offset: 2px;
+}
 /* 端末のバーは引っ込めず、端末の上に並べる(重ねない)。地は端末と同じ黒で、影は要らない */
 .bar.overlay.pinned {
   position: relative;

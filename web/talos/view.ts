@@ -1,17 +1,26 @@
-// Talos のダッシュボードの画面。つなぐ先の一覧で talos の先を選んで「開く」と、画面いっぱいの端末(SOL と同じ見た目)に
-// talosctl dashboard を出す。上の常に出ているバーに名前・種類・期限の知らせ・電源の操作(2 回押しで確定)・「閉じる」。
-// AMT と違ってこの画面で入れるものは無い(talosctl の鍵は mado の PC にあり、mado.json で決まる)。
+// Talos のダッシュボードの画面。つなぐ先の一覧で talos の先を選んで「開く」と、画面いっぱいにノードの様子を出す。
+// 上の常に出ているバーに名前・種類・状態の文・電源の操作(2 回押しで確定)・「閉じる」。下は mado が Talos API から読んだ値を並べるだけ。
+// AMT と違ってこの画面で入れるものは無い(鍵は mado の側にあり、mado.json で決まる)。
+// 見た目は docs/design.md: 塗らない。強弱は順位(大きさと並ぶ順)。主の色は線と淡い光だけ。動きは CSS の opacity と transform だけ。
 
-import { gray, openTerminal, type Tty } from "../term.ts";
 import { TwoPress } from "../two-press.ts";
 import {
   DashboardSession,
   expiryNote,
   explainDashboardError,
   explainPowerResult,
+  explainTalosError,
+  formatBytes,
+  formatPercent,
+  formatUptime,
+  LogBuffer,
+  rankServices,
+  serviceTrouble,
   TALOS_POWER,
+  type TalosMessage,
   type TalosPowerAction,
   type TalosPowerResult,
+  type TalosStat,
 } from "./dashboard.ts";
 
 export type TalosTarget = {
@@ -35,28 +44,46 @@ export type TalosDeps = {
 const $ = <T extends HTMLElement>(sel: string) =>
   document.querySelector(sel) as T;
 
-/** 終わった直後に「もう一度開く」を受けない時間 */
+/** 閉じた直後に「もう一度開く」を受けない時間 */
 const REOPEN_GUARD_MS = 500;
+/** ログを画面に書き出すまで溜める時間(Dmesg は最初に何千行も 1 行ずつ届く) */
+const LOG_FLUSH_MS = 100;
 
-/** talosctl が終わったあと、代替画面・色・カーソルを戻す(talosctl が書いた失敗の理由は消さない) */
-const RESTORE = "\x1b[?1049l\x1b[0m\x1b[?25h";
+/** 要素を作る小さな道具 */
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text?: string,
+  cls?: string,
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
 
 export class TalosView {
   private readonly root = $<HTMLElement>("#talos");
+  private readonly dashEl = $<HTMLElement>("#talos-dash");
   private readonly status = $<HTMLElement>("#talos-status");
   private readonly reopenButton = $<HTMLButtonElement>("#talos-reopen");
-  private readonly termEl = $<HTMLElement>("#talos-term");
   private readonly actions = $<HTMLElement>("#talos-actions");
   /** 電源のボタン。open で作る */
   private power?: TwoPress<TalosPowerAction>;
   /** 電源の操作を頼んでいる間。その間は電源のボタンを受けない */
   private powerBusy = false;
-  private tty?: Tty;
   private dash?: DashboardSession;
   private connecting = false;
-  /** 電源の操作を受け付けたあと。ノードが止まってダッシュボードが落ちても、バーの「受け付けました」を消さない */
+  private opened = false;
+  /** 電源の操作を受け付けたあと。ノードが止まって読めなくなっても、バーの「受け付けました」を消さない */
   private powerAccepted = false;
+  /** 最後にバーに出した読めない理由(同じ理由で 5 秒ごとにバーの文を書き換えない) */
+  private lastError = "";
   private reopenTimer?: ReturnType<typeof setTimeout>;
+  private logTimer?: ReturnType<typeof setTimeout>;
+  private readonly logs = {
+    kernel: new LogBuffer(),
+    machined: new LogBuffer(),
+  };
   private closed?: () => void;
 
   constructor(
@@ -64,7 +91,7 @@ export class TalosView {
     private readonly deps: TalosDeps,
   ) {}
 
-  /** 画面を出して端末を作り、すぐダッシュボードを開く。xterm.js を読めなければ例外 */
+  /** 画面を出して、すぐダッシュボードを開く */
   async open(): Promise<void> {
     $<HTMLElement>("#talos-name").textContent = this.target.name;
     this.showExpiry();
@@ -81,23 +108,10 @@ export class TalosView {
     this.actions.replaceChildren(
       ...TALOS_POWER.map((a) => power.button(a, a.description, true)),
     );
+    this.clear();
     this.root.hidden = false;
+    this.opened = true;
     this.root.addEventListener("click", this.onClick);
-    try {
-      this.tty = await openTerminal(this.termEl);
-    } catch (e) {
-      this.close();
-      throw e;
-    }
-    const term = this.tty.term;
-    const enc = new TextEncoder();
-    // キー入力はそのまま talosctl に届く(F1〜F4 で画面を切り替え、q か Ctrl+C で終わる)
-    term.onData((s) => this.dash?.send(enc.encode(s)));
-    term.onBinary((s) =>
-      this.dash?.send(Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff)),
-    );
-    // ダッシュボードは端末の大きさで描くので、変わったら talosctl に伝える(擬似端末の大きさを変える)
-    term.onResize(({ cols, rows }) => this.dash?.resize(cols, rows));
     void this.connect();
   }
 
@@ -141,11 +155,9 @@ export class TalosView {
     }
   }
 
-  /** /ws/talos につなぐ。mado が talosctl を動かす */
+  /** /ws/talos につなぐ。mado が Talos API を読んで流してくる */
   private async connect(): Promise<void> {
-    const tty = this.tty;
-    if (!tty || this.dash || this.connecting) return;
-    const term = tty.term;
+    if (!this.opened || this.dash || this.connecting) return;
     this.connecting = true;
     clearTimeout(this.reopenTimer);
     this.reopenButton.hidden = true;
@@ -153,51 +165,187 @@ export class TalosView {
     // 開き直したら、前の電源の操作の結果は消す
     this.powerAccepted = false;
     this.showExpiry();
-    term.reset();
-    term.writeln(gray("ダッシュボードを開いています…"));
+    this.dashEl.dataset.state = "loading";
     try {
       const token = await this.deps.newToken(this.target.name);
       const dash = await DashboardSession.open(
         this.deps.ws.replace(/\/ws$/, "/ws/talos"),
         token,
-        term.cols,
-        term.rows,
       );
-      if (this.tty !== tty) {
+      if (!this.opened) {
         // 開いている間に閉じられた
         dash.close();
         return;
       }
       this.dash = dash;
-      dash.onData = (b) => term.write(b);
-      term.focus();
+      dash.onMessage = (m) => this.receive(m);
       void dash.done.then((reason) => {
         if (this.dash !== dash) return;
         this.dash = undefined;
-        const text = explainDashboardError(reason);
-        term.write(RESTORE);
-        term.writeln(`\r\n${gray(text)}`);
-        // 電源の操作を受け付けたあとは、ノードが止まって落ちるのが当たり前なので、バーの文はそのまま(理由は端末に出ている)
+        this.dashEl.dataset.state = "stale";
         if (!this.powerAccepted) {
-          if (/^exited 0$|^closed$|^$/.test(reason)) this.showExpiry();
+          const text = explainDashboardError(reason);
+          if (/^closed$|^$/.test(reason)) this.note(text);
           else this.note(text, "error");
         }
         this.ended();
       });
     } catch (e) {
-      if (this.tty !== tty) return;
-      const text = `ダッシュボードを開けませんでした: ${e instanceof Error ? e.message : String(e)}`;
-      term.writeln(`\x1b[31m✕\x1b[0m ${text}`);
-      this.note(text, "error");
+      if (!this.opened) return;
+      this.note(
+        `ダッシュボードを開けませんでした: ${e instanceof Error ? e.message : String(e)}`,
+        "error",
+      );
+      this.dashEl.dataset.state = "stale";
       this.ended();
     } finally {
       this.connecting = false;
     }
   }
 
+  private receive(m: TalosMessage): void {
+    if (m.t === "stat") {
+      // 読めるようになったときだけバーの文を戻す(2 回押しの途中の文などを 2 秒ごとに消さない)
+      const was = this.dashEl.dataset.state;
+      this.dashEl.dataset.state = "live";
+      this.render(m);
+      if (was !== "live" && !this.powerAccepted) this.showExpiry();
+      return;
+    }
+    if (m.t === "log") {
+      this.logs[m.source].push(m);
+      this.logTimer ??= setTimeout(() => this.flushLogs(), LOG_FLUSH_MS);
+      return;
+    }
+    // 読めない間は、最後に読めた値を薄く残す。mado は読み直し続ける
+    const was = this.dashEl.dataset.state;
+    this.dashEl.dataset.state = "stale";
+    const text = explainTalosError(m.reason, m.detail);
+    if (!this.powerAccepted && (was !== "stale" || text !== this.lastError)) {
+      this.lastError = text;
+      this.note(text, "error");
+    }
+  }
+
+  /** 中身を書き換える。値は textContent でだけ入れる(Talos から来た文を HTML として読まない) */
+  private render(s: TalosStat): void {
+    $<HTMLElement>("#talos-host").textContent = s.hostname ?? "—";
+    $<HTMLElement>("#talos-version").textContent = s.version
+      ? `Talos ${s.version}`
+      : "";
+    $<HTMLElement>("#talos-uptime").textContent =
+      s.boot !== undefined ? `稼働 ${formatUptime(s.now - s.boot)}` : "";
+
+    const cpu = s.cpu;
+    this.meter(
+      "#talos-cpu",
+      cpu?.usage,
+      formatPercent(cpu?.usage),
+      cpu
+        ? `${cpu.cores} コア・ユーザー ${formatPercent(cpu.user)}・システム ${formatPercent(cpu.system)}・I/O 待ち ${formatPercent(cpu.iowait)}`
+        : "",
+    );
+    const mem = s.memory;
+    this.meter(
+      "#talos-mem",
+      mem ? (mem.used / mem.total) * 100 : undefined,
+      mem ? `${formatBytes(mem.used)} / ${formatBytes(mem.total)}` : "—",
+      mem
+        ? `空き ${formatBytes(mem.available)}・キャッシュ ${formatBytes(mem.cached)}`
+        : "",
+    );
+    $<HTMLElement>("#talos-load").textContent = s.load
+      ? s.load.map((v) => v.toFixed(2)).join("  ")
+      : "—";
+    $<HTMLElement>("#talos-procs").textContent = s.procs
+      ? `${s.procs.total ?? "—"}(実行中 ${s.procs.running})`
+      : "—";
+
+    const services = $<HTMLElement>("#talos-services");
+    services.replaceChildren(
+      ...rankServices(s.services ?? []).map((sv) => {
+        const li = el("li");
+        if (serviceTrouble(sv)) li.dataset.trouble = "";
+        else if (sv.health === "ok") li.dataset.ok = "";
+        li.append(
+          el("span", sv.id, "id"),
+          el("span", sv.state, "state"),
+          el("span", sv.message ?? "", "message"),
+        );
+        return li;
+      }),
+    );
+
+    const rows = (s.top ?? []).map((p) => {
+      const tr = el("tr");
+      tr.append(
+        el("td", p.name),
+        el("td", String(p.pid), "num"),
+        el("td", formatPercent(p.cpu), "num"),
+        el("td", formatBytes(p.rss), "num"),
+      );
+      return tr;
+    });
+    $<HTMLElement>("#talos-top tbody").replaceChildren(...rows);
+
+    const errors = $<HTMLElement>("#talos-errors");
+    errors.textContent = s.errors?.length
+      ? `読めなかったもの: ${s.errors.join("、")}`
+      : "";
+  }
+
+  /** メーター。値は文字で、線の長さは transform の scaleX で(CSS が滑らかに動かす) */
+  private meter(
+    sel: string,
+    percent: number | undefined,
+    value: string,
+    sub: string,
+  ): void {
+    const m = $<HTMLElement>(sel);
+    (m.querySelector(".value") as HTMLElement).textContent = value;
+    (m.querySelector(".sub") as HTMLElement).textContent = sub;
+    const v = percent === undefined ? 0 : Math.min(100, Math.max(0, percent));
+    (m.querySelector(".fill") as HTMLElement).style.transform =
+      `scaleX(${(v / 100).toFixed(3)})`;
+  }
+
+  /** ログを書き出す。いちばん下を見ていたら、下に付いていく */
+  private flushLogs(): void {
+    this.logTimer = undefined;
+    for (const source of ["kernel", "machined"] as const) {
+      const pre = $<HTMLElement>(`#talos-log-${source}`);
+      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+      const text = this.logs[source].text;
+      if (pre.textContent === text) continue;
+      pre.textContent = text;
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
+    }
+  }
+
+  /** 前に開いた先の値を消す */
+  private clear(): void {
+    this.logs.kernel = new LogBuffer();
+    this.logs.machined = new LogBuffer();
+    for (const id of [
+      "#talos-host",
+      "#talos-version",
+      "#talos-uptime",
+      "#talos-load",
+      "#talos-procs",
+      "#talos-errors",
+      "#talos-log-kernel",
+      "#talos-log-machined",
+    ])
+      $<HTMLElement>(id).textContent = "";
+    $<HTMLElement>("#talos-services").replaceChildren();
+    $<HTMLElement>("#talos-top tbody").replaceChildren();
+    this.meter("#talos-cpu", undefined, "—", "");
+    this.meter("#talos-mem", undefined, "—", "");
+  }
+
   /**
-   * 終わったら「もう一度開く」を出す。焦点を置くので、Enter でも開き直せる。
-   * 終わった直後は押せなくしておき、焦点も REOPEN_GUARD_MS あとに移す(q のあとに打った Enter や Space で開き直さない)
+   * 閉じたら「もう一度開く」を出す。焦点を置くので、Enter でも開き直せる。
+   * 閉じた直後は押せなくしておき、焦点も REOPEN_GUARD_MS あとに移す
    */
   private ended(): void {
     if (this.root.hidden) return;
@@ -225,7 +373,10 @@ export class TalosView {
   }
 
   close(): void {
+    this.opened = false;
     clearTimeout(this.reopenTimer);
+    clearTimeout(this.logTimer);
+    this.logTimer = undefined;
     this.reopenButton.disabled = false;
     this.power?.dispose();
     this.power = undefined;
@@ -233,8 +384,6 @@ export class TalosView {
     const dash = this.dash;
     this.dash = undefined;
     dash?.close();
-    this.tty?.dispose();
-    this.tty = undefined;
     this.reopenButton.hidden = true;
     this.note("");
     this.root.removeEventListener("click", this.onClick);

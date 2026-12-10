@@ -1,0 +1,28 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// A trimmed copy of api/common/common.proto from siderolabs/talos v1.15.0-rc.0
+// (https://github.com/siderolabs/talos/blob/v1.15.0-rc.0/api/common/common.proto).
+// Modified for mado: only the messages mado reads are kept, and fields mado does not use
+// (and the options they need) are removed. Field numbers are unchanged.
+// mado does not compile this file: server/TalosApi.cs reads the wire format by hand,
+// and tests/TalosApiTests.cs checks the field numbers there against this file.
+
+syntax = "proto3";
+
+package common;
+
+// Common metadata message nested in all reply message types
+message Metadata {
+  // hostname of the server response comes from (injected by proxy)
+  string hostname = 1;
+  // error is set if request failed to the upstream (rest of response is
+  // undefined)
+  string error = 2;
+}
+
+message Data {
+  Metadata metadata = 1;
+  bytes bytes = 2;
+}

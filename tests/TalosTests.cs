@@ -10,8 +10,8 @@ using TUnit.Core.Enums;
 namespace Mado.Tests;
 
 /// <summary>
-/// Talos のダッシュボード。設定の読み込み、talosctl に渡すコマンドが固定であること、/ws/talos の中継(偽の端末)、
-/// talosconfig の期限。ConPTY・DPAPI・名前付きパイプは Windows でだけ試す
+/// Talos のダッシュボード。設定の読み込み、talosconfig の期限、ダッシュボードの中身(CPU とプロセスの割合)、/ws/talos の中継と電源の操作(偽の Talos API)。
+/// DPAPI は Windows でだけ試す。Talos API と TLS は TalosApiTests
 /// </summary>
 [NotInParallel("talos-relay")] // 中継の同時の数(TalosRelay の静的な数)を数える試験があるため
 public class TalosTests
@@ -35,7 +35,7 @@ public class TalosTests
     [Test]
     public async Task talos_の先を書ける()
     {
-        var (c, dir) = Load("""{ "name": "z", "type": "talos", "talosconfig": "talosconfig.dpapi", "node": "10.10.0.4", "endpoints": ["10.10.0.4", "10.0.0.2"], "talosctl": "bin/talosctl.exe" }""");
+        var (c, dir) = Load("""{ "name": "z", "type": "talos", "talosconfig": "talosconfig.dpapi", "node": "10.10.0.4", "endpoints": ["10.10.0.4", "10.0.0.2"] }""");
         var target = c.Talos("z")!;
         await Assert.That(target.Type).IsEqualTo("talos");
         await Assert.That(target.Host).IsEqualTo("10.10.0.4");
@@ -45,24 +45,22 @@ public class TalosTests
         await Assert.That(t.Talosconfig).IsEqualTo(Path.Combine(dir, "talosconfig.dpapi"));
         await Assert.That(t.Node).IsEqualTo("10.10.0.4");
         await Assert.That(t.Endpoints).IsEquivalentTo(["10.10.0.4", "10.0.0.2"]);
-        await Assert.That(t.Talosctl).IsEqualTo(Path.GetFullPath("bin/talosctl.exe", dir));
         await Assert.That(c.Warnings!).IsEmpty();
     }
 
     [Test]
-    public async Task endpoints_の既定は_node_で_talosctl_の既定は_PATH()
+    public async Task endpoints_の既定は_node()
     {
         var (c, _) = Load("""{ "name": "z", "type": "talos", "talosconfig": "t", "node": "fd00::4" }""");
         var t = c.Talos("z")!.Talos!;
         await Assert.That(t.Endpoints).IsEquivalentTo(["fd00::4"]);
-        await Assert.That(t.Talosctl).IsNull();
     }
 
     [Test]
     public async Task AMT_の先の中の古い_talos_は別の_talos_の先として読む()
     {
         // v0.13 の形。gitops の mado.json を書き直す前に新しい mado が動いても落ちないように、読んで知らせる
-        var (c, dir) = Load("""{ "name": "z", "type": "amt", "host": "10.10.0.3", "talos": { "talosconfig": "talosconfig.dpapi", "node": "10.10.0.4", "talosctl": "bin/talosctl.exe" } }""");
+        var (c, dir) = Load("""{ "name": "z", "type": "amt", "host": "10.10.0.3", "talos": { "talosconfig": "talosconfig.dpapi", "node": "10.10.0.4" } }""");
         await Assert.That(c.Amt("z")).IsEqualTo(new Target("z", "10.10.0.3", Target.AmtHttp, TargetKind.Amt));
         var t = c.Talos("z のダッシュボード")!.Talos!;
         await Assert.That(t.Talosconfig).IsEqualTo(Path.Combine(dir, "talosconfig.dpapi"));
@@ -84,7 +82,6 @@ public class TalosTests
     [Arguments("""{ "name": "z", "type": "talos", "talosconfig": "t", "node": "a b" }""", "アドレスかホスト名")]
     [Arguments("""{ "name": "z", "type": "talos", "talosconfig": "t", "node": "n", "endpoints": [] }""", "1 つ以上")]
     [Arguments("""{ "name": "z", "type": "talos", "talosconfig": "t", "node": "n", "endpoints": ["-e"] }""", "アドレスかホスト名の配列")]
-    [Arguments("""{ "name": "z", "type": "talos", "talosconfig": "t", "node": "n", "talosctl": "" }""", "talosctl は空でない")]
     [Arguments("""{ "type": "amt", "host": "h", "talos": { "talosconfig": "t" } }""", "talos.node が要る")]
     [Arguments("""{ "name": "z", "type": "amt", "host": "h", "talos": { "talosconfig": "t", "node": "n" } }, { "name": "z のダッシュボード", "type": "talos", "talosconfig": "t", "node": "n" }""", "name が重なっている")]
     [Arguments("""{ "type": "vnc", "host": "h" }""", "rdp・amt・talos")]
@@ -95,75 +92,21 @@ public class TalosTests
     }
 
     [Test]
+    public async Task v0_18_までの_talosctl_は読み飛ばして知らせる()
+    {
+        // gitops の mado.json を書き直す前に新しい mado が動いても落ちない
+        var (c, _) = Load("""{ "name": "z", "type": "talos", "talosconfig": "t", "node": "10.0.0.2", "talosctl": "/usr/local/bin/talosctl" }""");
+        await Assert.That(c.Talos("z")).IsNotNull();
+        await Assert.That(c.Warnings!.Single()).Contains("talosctl は使わなくなった");
+    }
+
+    [Test]
     public async Task 知らない項目は読み飛ばす()
     {
         // 古い mado に新しい mado.json を渡しても落ちない(System.Text.Json の既定)。talos を知らない版でも同じ
         var (c, _) = Load("""{ "name": "z", "type": "amt", "host": "10.10.0.3", "someday": { "x": 1 } }""");
         await Assert.That(c.Amt("z")).IsNotNull();
     }
-
-    // ---- コマンド ----
-
-    [Test]
-    public async Task コマンドはいつも同じ形()
-    {
-        var o = new TalosOptions(@"C:\ProgramData\mado\talosconfig.dpapi", "10.10.0.4", ["10.10.0.4", "10.0.0.2"]);
-        var args = TalosCommand.Arguments(o, @"\\.\pipe\mado-talos-0123");
-        await Assert.That(args).IsEquivalentTo(
-            ["--talosconfig", @"\\.\pipe\mado-talos-0123", "--nodes", "10.10.0.4", "--endpoints", "10.10.0.4,10.0.0.2", "dashboard"]);
-        await Assert.That(TalosCommand.CommandLine(@"C:\Program Files\talos\talosctl.exe", args)).IsEqualTo(
-            @"""C:\Program Files\talos\talosctl.exe"" --talosconfig \\.\pipe\mado-talos-0123 --nodes 10.10.0.4 --endpoints 10.10.0.4,10.0.0.2 dashboard");
-    }
-
-    [Test]
-    [Arguments("a", "a")]
-    [Arguments("", "\"\"")]
-    [Arguments("a b", "\"a b\"")]
-    [Arguments("say \"hi\"", "\"say \\\"hi\\\"\"")]
-    [Arguments(@"C:\dir with space\", @"""C:\dir with space\\""")]
-    [Arguments(@"a\\""b", @"""a\\\\\""b""")]
-    public async Task 引数は_CommandLineToArgvW_で戻る形に囲む(string arg, string quoted)
-    {
-        await Assert.That(TalosCommand.Quote(arg)).IsEqualTo(quoted);
-    }
-
-    [Test]
-    public async Task 電源の操作のコマンドも決まった形()
-    {
-        var o = new TalosOptions(@"C:\ProgramData\mado\talosconfig.dpapi", "10.10.0.4", ["10.10.0.4", "10.0.0.2"]);
-        await Assert.That(TalosCommand.PowerArguments(o, @"\\.\pipe\p", TalosPower.Shutdown)).IsEquivalentTo(
-            ["--talosconfig", @"\\.\pipe\p", "--nodes", "10.10.0.4", "--endpoints", "10.10.0.4,10.0.0.2", "shutdown", "--wait=false"]);
-        await Assert.That(TalosCommand.PowerArguments(o, @"\\.\pipe\p", TalosPower.Reboot)).IsEquivalentTo(
-            ["--talosconfig", @"\\.\pipe\p", "--nodes", "10.10.0.4", "--endpoints", "10.10.0.4,10.0.0.2", "reboot", "--wait=false"]);
-    }
-
-    [Test]
-    public async Task 電源の操作の失敗は端末の出力の最後の行を理由にする()
-    {
-        var output = "\x1b[?25l\x1b[2J\x1b[1;1Herror executing reboot: 1 error occurred:\x1b[2;1H\t* 10.10.0.4: rpc error: code = PermissionDenied desc = not authorized\x1b[K\r\n\x1b]0;talosctl\x07\r\n"u8;
-        await Assert.That(TalosPowerCommand.LastLine(output.ToArray())).IsEqualTo("* 10.10.0.4: rpc error: code = PermissionDenied desc = not authorized");
-        await Assert.That(TalosPowerCommand.LastLine("\x1b[2J\r\n"u8.ToArray())).IsNull();
-        await Assert.That(TalosPowerCommand.LastLine(Encoding.UTF8.GetBytes(new string('x', 500)))!.Length).IsEqualTo(300);
-    }
-
-    [Test]
-    public async Task talosctl_は設定の場所か_PATH_から探す()
-    {
-        var name = OperatingSystem.IsWindows() ? "talosctl.exe" : "talosctl";
-        var bin = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "bin"));
-        var have = Path.Combine(bin, name);
-        var path = string.Join(Path.PathSeparator, ".", Path.GetFullPath(Path.Combine(Path.GetTempPath(), "none")), bin);
-        var o = new TalosOptions("t", "n", ["n"]);
-        await Assert.That(TalosCommand.FindTalosctl(o, path, p => p == have)).IsEqualTo(have);
-        // 相対の PATH は見ない
-        await Assert.That(TalosCommand.FindTalosctl(o, ".", p => true)).IsNull();
-        await Assert.That(TalosCommand.FindTalosctl(o, null, p => true)).IsNull();
-        // 設定に書いてあれば PATH は見ない
-        var set = o with { Talosctl = Path.Combine(bin, "x.exe") };
-        await Assert.That(TalosCommand.FindTalosctl(set, path, p => p == have)).IsNull();
-        await Assert.That(TalosCommand.FindTalosctl(set, path, p => true)).IsEqualTo(set.Talosctl);
-    }
-
     // ---- 期限 ----
 
     /// <summary>talosctl config new が書く形の talosconfig(証明書は自己署名)</summary>
@@ -204,38 +147,107 @@ public class TalosTests
             .IsEqualTo(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
     }
 
-    // ---- 中継 ----
 
-    sealed class FakeTerminal : ITerminal
+    // ---- ダッシュボードの中身 ----
+
+    /// <summary>偽の Talos API。値は外から入れ替え、失敗させたいものは Fail に名前を入れる</summary>
+    sealed class FakeMachine : ITalosMachine
     {
-        public readonly Channel<byte[]> Output = Channel.CreateUnbounded<byte[]>();
-        public readonly Channel<byte[]> Input = Channel.CreateUnbounded<byte[]>();
-        public readonly Channel<(int, int)> Sizes = Channel.CreateUnbounded<(int, int)>();
+        public TalosCpu Cpu = new(100, 0, 50, 800, 50, 0, 0, 0);
+        public List<TalosProcess> Procs = [new(1, "S", 1, 10, 4096, "init", "/sbin/init"), new(2, "S", 8, 20, 8192, "", "/usr/bin/containerd")];
+        public readonly HashSet<string> Fail = [];
+        public Exception Error = new HttpRequestException("refused", new System.Net.Sockets.SocketException(111));
+        public readonly System.Threading.Channels.Channel<byte[]> Kernel = System.Threading.Channels.Channel.CreateUnbounded<byte[]>();
+        public readonly System.Threading.Channels.Channel<byte[]> Machined = System.Threading.Channels.Channel.CreateUnbounded<byte[]>();
         public bool Disposed;
-        public int? ExitCode { get; set; }
+        public int Shutdowns, Reboots;
 
-        public async ValueTask<int> ReadAsync(Memory<byte> buf, CancellationToken ct)
-        {
-            if (!await Output.Reader.WaitToReadAsync(ct)) return 0;
-            var b = await Output.Reader.ReadAsync(ct);
-            b.CopyTo(buf);
-            return b.Length;
-        }
+        Task<T> Get<T>(string name, T value) => Fail.Contains(name) ? Task.FromException<T>(Error) : Task.FromResult(value);
 
-        public ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
-        {
-            Input.Writer.TryWrite(data.ToArray());
-            return ValueTask.CompletedTask;
-        }
-
-        public void Resize(int cols, int rows) => Sizes.Writer.TryWrite((cols, rows));
-
-        public ValueTask DisposeAsync()
-        {
-            Disposed = true;
-            return ValueTask.CompletedTask;
-        }
+        public Task<TalosVersion> Version(CancellationToken ct) => Get("version", new TalosVersion("v1.15.0"));
+        public Task<string> Hostname(CancellationToken ct) => Get("hostname", "z440");
+        public Task<TalosMemory> Memory(CancellationToken ct) => Get("memory", new TalosMemory(32UL << 30, 1UL << 30, 24UL << 30, 1UL << 20, 4UL << 30));
+        public Task<TalosSystemStat> SystemStat(CancellationToken ct) => Get("systemstat", new TalosSystemStat(1_700_000_000, Cpu, 8, 2, 0));
+        public Task<TalosLoad> LoadAvg(CancellationToken ct) => Get("loadavg", new TalosLoad(0.5, 0.25, 0.1));
+        public Task<IReadOnlyList<TalosProcess>> Processes(CancellationToken ct) => Get<IReadOnlyList<TalosProcess>>("processes", [.. Procs]);
+        public Task<IReadOnlyList<TalosService>> ServiceList(CancellationToken ct) =>
+            Get<IReadOnlyList<TalosService>>("servicelist", [new("etcd", "Running", false, true, ""), new("cri", "Running", false, false, "not ready"), new("udevd", "Running", true, false, "")]);
+        public IAsyncEnumerable<byte[]> ServiceLogs(string id, int tailLines, CancellationToken ct) => Machined.Reader.ReadAllAsync(ct);
+        public IAsyncEnumerable<byte[]> Dmesg(CancellationToken ct) => Kernel.Reader.ReadAllAsync(ct);
+        public Task Shutdown(CancellationToken ct) { Shutdowns++; return Fail.Contains("shutdown") ? Task.FromException(Error) : Task.CompletedTask; }
+        public Task Reboot(CancellationToken ct) { Reboots++; return Fail.Contains("reboot") ? Task.FromException(Error) : Task.CompletedTask; }
+        public void Dispose() => Disposed = true;
     }
+
+    [Test]
+    public async Task CPU_とプロセスの割合は前の回との差()
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 0, 0, 0, TimeSpan.Zero);
+        var dash = new TalosDashboard(() => now);
+        var m = new FakeMachine();
+        var first = (TalosStat)await dash.Poll(m, default);
+        await Assert.That(first.Hostname).IsEqualTo("z440");
+        await Assert.That(first.Version).IsEqualTo("v1.15.0");
+        await Assert.That(first.Boot).IsEqualTo(1_700_000_000L);
+        await Assert.That(first.Now).IsEqualTo(now.ToUnixTimeSeconds());
+        // 最初の回は差が無い
+        await Assert.That(first.Cpu).IsEqualTo(new TalosCpuJson(null, null, null, null, 8));
+        await Assert.That(first.Top!.Select(p => (p.Name, p.Cpu))).IsEquivalentTo([("containerd", (double?)null), ("init", (double?)null)]);
+        await Assert.That(first.Memory).IsEqualTo(new TalosMemoryJson(32UL << 30, 8UL << 30, 24UL << 30, 4UL << 30, 1UL << 20));
+        await Assert.That(first.Load).IsEquivalentTo([0.5, 0.25, 0.1]);
+        await Assert.That(first.Procs).IsEqualTo(new TalosProcsJson(2, 2, 0));
+        await Assert.That(first.Services!.Select(s => s.Health)).IsEquivalentTo(["ok", "fail", "unknown"]);
+        await Assert.That(first.Errors).IsNull();
+
+        // 2 秒あと。CPU は全体が 900 進み、うち busy が 250(user と nice で 200、system 50、iowait 50)。init は 1 秒、containerd は 0.5 秒使った
+        now = now.AddSeconds(2);
+        m.Cpu = new(250, 50, 100, 1400, 100, 0, 0, 0);
+        m.Procs = [new(1, "S", 1, 11, 4096, "init", "/sbin/init"), new(2, "S", 8, 20.5, 8192, "", "/usr/bin/containerd"), new(3, "R", 1, 0, 1, "new", "")];
+        var second = (TalosStat)await dash.Poll(m, default);
+        await Assert.That(second.Cpu).IsEqualTo(new TalosCpuJson(27.8, 22.2, 5.6, 5.6, 8));
+        await Assert.That(second.Top!.Select(p => (p.Name, p.Cpu))).IsEquivalentTo([("init", (double?)50.0), ("containerd", (double?)25.0), ("new", (double?)null)]);
+    }
+
+    [Test]
+    public async Task 一部だけ読めなければ_errors_に書き_全部なら_error()
+    {
+        var dash = new TalosDashboard();
+        var m = new FakeMachine();
+        m.Fail.Add("processes");
+        var partial = (TalosStat)await dash.Poll(m, default);
+        await Assert.That(partial.Top).IsNull();
+        await Assert.That(partial.Errors).IsEquivalentTo(["processes: unreachable"]);
+        foreach (var n in new[] { "version", "hostname", "memory", "systemstat", "loadavg", "servicelist" }) m.Fail.Add(n);
+        var error = (TalosError)await dash.Poll(m, default);
+        await Assert.That(error.Reason).IsEqualTo("unreachable");
+        await Assert.That(error.Detail).IsNotNull();
+    }
+
+    [Test]
+    public async Task 失敗を短い理由にする()
+    {
+        await Assert.That(TalosFailure.Of(new TalosApiException(7, "x")).Reason).IsEqualTo("permission denied");
+        await Assert.That(TalosFailure.Of(new TalosApiException(16, "x")).Reason).IsEqualTo("unauthenticated");
+        await Assert.That(TalosFailure.Of(new TalosApiException(14, "x")).Reason).IsEqualTo("unreachable");
+        await Assert.That(TalosFailure.Of(new TalosApiException(2, "boom"))).IsEqualTo(("api error", (string?)"boom"));
+        await Assert.That(TalosFailure.Of(new HttpRequestException("x", new TalosTlsException("相手の証明書: certificate has expired"))))
+            .IsEqualTo(("tls failed", (string?)"相手の証明書: certificate has expired"));
+        await Assert.That(TalosFailure.Of(new HttpRequestException("x", new TalosException("key not supported", "Ed25519"))).Reason).IsEqualTo("key not supported");
+        await Assert.That(TalosFailure.Of(new TaskCanceledException()).Reason).IsEqualTo("timeout");
+    }
+
+    [Test]
+    public async Task ログは行にし_途中で切れた行は次とつなぐ()
+    {
+        var l = new TalosLines();
+        await Assert.That(l.Push("a\nb"u8.ToArray())).IsEquivalentTo(["a"]);
+        await Assert.That(l.Push("c\r\n\n  \nd\n"u8.ToArray())).IsEquivalentTo(["bc", "d"]);
+        await Assert.That(l.Push(Encoding.UTF8.GetBytes(new string('x', 9000)))).IsEquivalentTo([new string('x', 8192)]);
+        // Dmesg は 1 行ずつ改行なしで来る
+        await Assert.That(new TalosLines().Push("kern: a"u8.ToArray(), whole: true)).IsEquivalentTo(["kern: a"]);
+    }
+
+    // ---- 中継 ----
 
     /// <summary>手元の TCP の上に WebSocket の両端を作る(HTTP の握手は省く)</summary>
     static async Task<(WebSocket Server, WebSocket Client)> WebSocketPair()
@@ -254,8 +266,8 @@ public class TalosTests
     static Task SendText(WebSocket ws, string s) =>
         ws.SendAsync(Encoding.UTF8.GetBytes(s), WebSocketMessageType.Text, true, CancellationToken.None);
 
-    /// <summary>閉じるまで読み、届いたバイナリと閉じた理由を返す</summary>
-    static async Task<(string Data, string? Reason)> ReadAll(WebSocket ws)
+    /// <summary>テキストのメッセージを 1 つ読む。閉じたら null と理由</summary>
+    static async Task<(string? Text, string? Reason)> Next(WebSocket ws)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var data = new MemoryStream();
@@ -267,9 +279,32 @@ public class TalosTests
             {
                 if (ws.State == WebSocketState.CloseReceived)
                     await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", cts.Token);
-                return (Encoding.UTF8.GetString(data.ToArray()), ws.CloseStatusDescription);
+                return (null, ws.CloseStatusDescription);
             }
             data.Write(buf, 0, r.Count);
+            if (r.EndOfMessage) return (Encoding.UTF8.GetString(data.ToArray()), null);
+        }
+    }
+
+    /// <summary>t がその値のメッセージが来るまで読む</summary>
+    static async Task<System.Text.Json.JsonElement> NextOf(WebSocket ws, string t)
+    {
+        for (var i = 0; ; i++)
+        {
+            var (text, reason) = await Next(ws);
+            if (text is null) throw new InvalidOperationException($"閉じた: {reason}");
+            if (i > 500) throw new TimeoutException($"{t} が来ない");
+            var e = System.Text.Json.JsonDocument.Parse(text).RootElement;
+            if (e.GetProperty("t").GetString() == t) return e;
+        }
+    }
+
+    static async Task<string?> ClosedReason(WebSocket ws)
+    {
+        while (true)
+        {
+            var (text, reason) = await Next(ws);
+            if (text is null) return reason;
         }
     }
 
@@ -277,54 +312,61 @@ public class TalosTests
     static readonly Target WithTalos = new("z", "10.10.0.4", Target.TalosApi, TargetKind.Talos, Talos: Opts);
 
     [Test]
-    public async Task トークンの先が_Talos_の先なら端末を動かして流す()
+    public async Task トークンの先が_Talos_の先なら読んだものを流す()
     {
         var (server, client) = await WebSocketPair();
-        var term = new FakeTerminal();
-        (TalosOptions, int, int)? started = null;
+        var m = new FakeMachine();
+        TalosOptions? opened = null;
         string? seen = null;
-        var run = TalosRelay.Run(server, t => { seen = t; return WithTalos; }, (o, c, r, _) =>
-        {
-            started = (o, c, r);
-            return Task.FromResult<ITerminal>(term);
-        }, _ => { }, CancellationToken.None);
+        var run = TalosRelay.Run(server, t => { seen = t; return WithTalos; }, o => { opened = o; return m; }, _ => { }, CancellationToken.None,
+            interval: TimeSpan.FromMilliseconds(50));
 
-        await SendText(client, """{"token":"tok","cols":120,"rows":40}""");
-        await client.SendAsync("ls\r"u8.ToArray(), WebSocketMessageType.Binary, true, CancellationToken.None);
-        await SendText(client, """{"cols":100,"rows":30}""");
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await Assert.That(Encoding.ASCII.GetString(await term.Input.Reader.ReadAsync(cts.Token))).IsEqualTo("ls\r");
-        await Assert.That(await term.Sizes.Reader.ReadAsync(cts.Token)).IsEqualTo((100, 30));
+        await SendText(client, """{"token":"tok"}""");
+        var stat = await NextOf(client, "stat");
+        await Assert.That(stat.GetProperty("hostname").GetString()).IsEqualTo("z440");
         await Assert.That(seen).IsEqualTo("tok");
-        await Assert.That(started).IsEqualTo((Opts, 120, 40));
+        await Assert.That(opened).IsEqualTo(Opts);
+        // CPU が進めば、次の回から割合が入る
+        m.Cpu = new(200, 0, 100, 1600, 100, 0, 0, 0);
+        var again = await NextOf(client, "stat");
+        for (var i = 0; i < 5 && !again.GetProperty("cpu").TryGetProperty("usage", out _); i++) again = await NextOf(client, "stat");
+        await Assert.That(again.GetProperty("cpu").TryGetProperty("usage", out _)).IsTrue();
 
-        term.Output.Writer.TryWrite("dashboard"u8.ToArray());
-        term.ExitCode = 0;
-        term.Output.Writer.TryComplete();
-        var (data, reason) = await ReadAll(client);
-        await run.WaitAsync(cts.Token);
-        await Assert.That(data).IsEqualTo("dashboard");
-        await Assert.That(reason).IsEqualTo("exited 0");
-        await Assert.That(term.Disposed).IsTrue();
+        m.Kernel.Writer.TryWrite("kern: hello"u8.ToArray());
+        var log = await NextOf(client, "log");
+        await Assert.That(log.GetProperty("source").GetString()).IsEqualTo("kernel");
+        await Assert.That(log.GetProperty("lines")[0].GetString()).IsEqualTo("kern: hello");
+        await Assert.That(log.GetProperty("reset").GetBoolean()).IsTrue();
+        m.Machined.Writer.TryWrite("one\ntwo\n"u8.ToArray());
+        var machined = await NextOf(client, "log");
+        await Assert.That(machined.GetProperty("source").GetString()).IsEqualTo("machined");
+        await Assert.That(machined.GetProperty("lines").GetArrayLength()).IsEqualTo(2);
+
+        // ブラウザが閉じたら止める
+        await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(m.Disposed).IsTrue();
     }
 
     [Test]
-    public async Task ブラウザが閉じたら端末を閉じる()
+    public async Task 読めない間は_error_を流し_読めたら戻る()
     {
         var (server, client) = await WebSocketPair();
-        var term = new FakeTerminal();
-        var run = TalosRelay.Run(server, _ => WithTalos, (_, _, _, _) => Task.FromResult<ITerminal>(term), _ => { }, CancellationToken.None);
-        await SendText(client, """{"token":"tok","cols":80,"rows":24}""");
+        var m = new FakeMachine();
+        foreach (var n in new[] { "version", "hostname", "memory", "systemstat", "loadavg", "processes", "servicelist" }) m.Fail.Add(n);
+        var run = TalosRelay.Run(server, _ => WithTalos, _ => m, _ => { }, CancellationToken.None, interval: TimeSpan.FromMilliseconds(50));
+        await SendText(client, """{"token":"tok"}""");
+        var error = await NextOf(client, "error");
+        await Assert.That(error.GetProperty("reason").GetString()).IsEqualTo("unreachable");
         await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
         await run.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(term.Disposed).IsTrue();
     }
 
     [Test]
     [Arguments("rdp")]
     [Arguments("amt")]
     [Arguments("none")]
-    public async Task Talos_の先でないトークンでは動かさない(string kind)
+    public async Task Talos_の先でないトークンでは読まない(string kind)
     {
         var (server, client) = await WebSocketPair();
         // 設定を読んだあとは talos の先にしか Talos は入らないが、種類で弾くことを確かめるため、ほかの種類にも入れておく
@@ -334,17 +376,12 @@ public class TalosTests
             "amt" => new Target("z", "10.10.0.3", Target.AmtHttp, TargetKind.Amt, Talos: Opts),
             _ => null,
         };
-        var started = false;
-        var run = TalosRelay.Run(server, _ => target, (_, _, _, _) =>
-        {
-            started = true;
-            return Task.FromResult<ITerminal>(new FakeTerminal());
-        }, _ => { }, CancellationToken.None);
-        await SendText(client, """{"token":"tok","cols":80,"rows":24}""");
-        var (_, reason) = await ReadAll(client);
+        var opened = false;
+        var run = TalosRelay.Run(server, _ => target, _ => { opened = true; return new FakeMachine(); }, _ => { }, CancellationToken.None);
+        await SendText(client, """{"token":"tok"}""");
+        await Assert.That(await ClosedReason(client)).IsEqualTo("token rejected");
         await run.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(reason).IsEqualTo("token rejected");
-        await Assert.That(started).IsFalse();
+        await Assert.That(opened).IsFalse();
     }
 
     [Test]
@@ -353,65 +390,75 @@ public class TalosTests
     public async Task 最初のメッセージが読めなければ閉じる(string hello, string expected)
     {
         var (server, client) = await WebSocketPair();
-        var run = TalosRelay.Run(server, _ => WithTalos, (_, _, _, _) => Task.FromResult<ITerminal>(new FakeTerminal()), _ => { }, CancellationToken.None);
+        var run = TalosRelay.Run(server, _ => WithTalos, _ => new FakeMachine(), _ => { }, CancellationToken.None);
         await SendText(client, hello);
-        var (_, reason) = await ReadAll(client);
+        await Assert.That(await ClosedReason(client)).IsEqualTo(expected);
         await run.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(reason).IsEqualTo(expected);
     }
 
     [Test]
     public async Task 最初のメッセージはテキスト()
     {
         var (server, client) = await WebSocketPair();
-        var run = TalosRelay.Run(server, _ => WithTalos, (_, _, _, _) => Task.FromResult<ITerminal>(new FakeTerminal()), _ => { }, CancellationToken.None);
+        var run = TalosRelay.Run(server, _ => WithTalos, _ => new FakeMachine(), _ => { }, CancellationToken.None);
         await client.SendAsync("tok\n"u8.ToArray(), WebSocketMessageType.Binary, true, CancellationToken.None);
-        var (_, reason) = await ReadAll(client);
+        await Assert.That(await ClosedReason(client)).IsEqualTo("hello must be text");
         await run.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(reason).IsEqualTo("hello must be text");
     }
 
     [Test]
-    public async Task 同時に動かすのは上限まで()
+    public async Task 同時に開くのは上限まで()
     {
-        var open = new List<(WebSocket Client, FakeTerminal Term, Task Run)>();
+        var open = new List<(WebSocket Client, Task Run)>();
         for (var i = 0; i < TalosRelay.MaxSessions; i++)
         {
             var (server, client) = await WebSocketPair();
-            var term = new FakeTerminal();
-            var started = new TaskCompletionSource();
-            var run = TalosRelay.Run(server, _ => WithTalos, (_, _, _, _) =>
-            {
-                started.SetResult();
-                return Task.FromResult<ITerminal>(term);
-            }, _ => { }, CancellationToken.None);
-            await SendText(client, """{"token":"tok","cols":80,"rows":24}""");
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            open.Add((client, term, run));
+            var run = TalosRelay.Run(server, _ => WithTalos, _ => new FakeMachine(), _ => { }, CancellationToken.None);
+            await SendText(client, """{"token":"tok"}""");
+            await NextOf(client, "stat");
+            open.Add((client, run));
         }
         var (s5, c5) = await WebSocketPair();
-        var run5 = TalosRelay.Run(s5, _ => WithTalos, (_, _, _, _) => Task.FromResult<ITerminal>(new FakeTerminal()), _ => { }, CancellationToken.None);
-        await SendText(c5, """{"token":"tok","cols":80,"rows":24}""");
-        await Assert.That((await ReadAll(c5)).Reason).IsEqualTo("busy");
+        var run5 = TalosRelay.Run(s5, _ => WithTalos, _ => new FakeMachine(), _ => { }, CancellationToken.None);
+        await SendText(c5, """{"token":"tok"}""");
+        await Assert.That(await ClosedReason(c5)).IsEqualTo("busy");
         await run5.WaitAsync(TimeSpan.FromSeconds(10));
-        foreach (var (client, term, run) in open)
+        foreach (var (client, run) in open)
         {
-            term.Output.Writer.TryComplete();
-            await ReadAll(client);
+            await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
             await run.WaitAsync(TimeSpan.FromSeconds(10));
         }
     }
 
     [Test]
-    public async Task 動かせなければ理由を返す()
+    public async Task 開けなければ理由を返す()
     {
         var (server, client) = await WebSocketPair();
-        var run = TalosRelay.Run(server, _ => WithTalos,
-            (_, _, _, _) => throw new TalosStartException("talosctl not found", "PATH"), _ => { }, CancellationToken.None);
-        await SendText(client, """{"token":"tok","cols":80,"rows":24}""");
-        var (_, reason) = await ReadAll(client);
+        var run = TalosRelay.Run(server, _ => WithTalos, _ => throw new TalosException("talosconfig unreadable", "t"), _ => { }, CancellationToken.None);
+        await SendText(client, """{"token":"tok"}""");
+        await Assert.That(await ClosedReason(client)).IsEqualTo("talosconfig unreadable");
         await run.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(reason).IsEqualTo("talosctl not found");
+    }
+
+    // ---- 電源の操作 ----
+
+    [Test]
+    public async Task 電源の操作は_Shutdown_か_Reboot_を頼む()
+    {
+        var m = new FakeMachine();
+        await Assert.That(await TalosPowerCommand.Run(Opts, TalosPower.Shutdown, _ => m, _ => { }, default)).IsEqualTo(new TalosPowerResult(true));
+        await Assert.That(await TalosPowerCommand.Run(Opts, TalosPower.Reboot, _ => m, _ => { }, default)).IsEqualTo(new TalosPowerResult(true));
+        await Assert.That((m.Shutdowns, m.Reboots)).IsEqualTo((1, 1));
+        await Assert.That(m.Disposed).IsTrue();
+
+        m.Fail.Add("reboot");
+        m.Error = new TalosApiException(7, "Reboot: not authorized");
+        var logged = new List<string>();
+        await Assert.That(await TalosPowerCommand.Run(Opts, TalosPower.Reboot, _ => m, logged.Add, default))
+            .IsEqualTo(new TalosPowerResult(false, "permission denied", "Reboot: not authorized"));
+        await Assert.That(logged.Single()).Contains("permission denied");
+        await Assert.That(await TalosPowerCommand.Run(Opts, TalosPower.Reboot, _ => throw new TalosException("talosconfig unreadable"), _ => { }, default))
+            .IsEqualTo(new TalosPowerResult(false, "talosconfig unreadable"));
     }
 
     // ---- Windows だけ ----
@@ -427,164 +474,5 @@ public class TalosTests
         await Assert.That(File.ReadAllBytes(file).AsSpan().IndexOf("crt:"u8)).IsEqualTo(-1);
         await Assert.That(TalosSecret.Read(file)).IsEquivalentTo(plain);
         await Assert.That(TalosSecret.NotAfterOf(file)).IsNotNull();
-    }
-
-    [Test]
-    [RunOn(OS.Windows)]
-    public async Task ConPTY_で動かしたプロセスの出力が届き_終了コードが取れる()
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        await using var pty = ConPty.Start("cmd.exe /d /c echo mado-conpty& exit 3", 80, 24);
-        var text = await ReadToEnd(pty);
-        await Assert.That(text).Contains("mado-conpty");
-        await Assert.That(pty.ExitCode).IsEqualTo(3);
-    }
-
-    [Test]
-    [RunOn(OS.Windows)]
-    public async Task talosconfig_は名前付きパイプで動かしたプロセスにだけ渡す()
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        var secret = "context: mado-pipe-test\n"u8.ToArray();
-        var pipe = ConfigPipe.Start([.. secret], _ => { });
-        // ほかのプロセス(ここでは試験自身)が先に開いても渡さず、切って同じ口で待ち直す
-        // type は様子見と読み出しで 2 回開くので、口は 2 つ動かすプロセスに残す(1 つだと、切られた口が空く前に 2 回目が来ると開けない)
-        var others = new List<System.IO.Pipes.NamedPipeClientStream>();
-        for (var i = 0; i < 2; i++)
-        {
-            var o = new System.IO.Pipes.NamedPipeClientStream(".", pipe.Path[@"\.\pipe\".Length..], System.IO.Pipes.PipeDirection.In);
-            await o.ConnectAsync(5000);
-            others.Add(o);
-        }
-        // 動かしたプロセス(cmd の type)は読める
-        await using var pty = ConPty.Start($"cmd.exe /d /c type {pipe.Path}", 200, 24, pipe);
-        pipe.Allow(pty.ProcessId);
-        foreach (var o in others)
-        {
-            await Assert.That(await o.ReadAsync(new byte[64]).AsTask().WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(0);
-            o.Dispose();
-        }
-        await Assert.That(await ReadToEnd(pty)).Contains("mado-pipe-test");
-    }
-
-    // ---- Linux だけ(コンテナで動かすとき)----
-
-    [Test]
-    [RunOn(OS.Linux)]
-    public async Task pty_で動かしたプロセスは端末につながり_出力と終了コードが届く()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        // 標準入力が端末で、制御端末(/dev/tty)も開けること(talosctl dashboard は /dev/tty を開く)。大きさと TERM も渡る
-        await using var pty = PosixPty.Start("/bin/sh", ["-c", "test -t 0 && echo tty-ok; : < /dev/tty && echo ctty-ok; stty size; echo \"$TERM\"; exit 3"], 100, 30);
-        var text = await ReadToEnd(pty);
-        await Assert.That(text).Contains("tty-ok");
-        await Assert.That(text).Contains("ctty-ok");
-        await Assert.That(text).Contains("30 100");
-        await Assert.That(text).Contains("xterm-256color");
-        await Assert.That(pty.ExitCode).IsEqualTo(3);
-    }
-
-    [Test]
-    [RunOn(OS.Linux)]
-    public async Task pty_はキー入力と大きさの変更を渡し_閉じたらプロセスを止める()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        var pty = PosixPty.Start("/bin/sh", ["-c", "read line; echo \"got:$line\"; read again; stty size; sleep 60"], 80, 24);
-        await pty.WriteAsync("hello\r"u8.ToArray(), CancellationToken.None);
-        await ReadUntil(pty, "got:hello");
-        pty.Resize(120, 40);
-        await pty.WriteAsync("\r"u8.ToArray(), CancellationToken.None);
-        await ReadUntil(pty, "40 120");
-        // sleep の途中で閉じる。プロセスグループごと止まり、終了コードは SIGKILL(128 + 9)
-        await pty.DisposeAsync();
-        await Assert.That(pty.ExitCode).IsEqualTo(137);
-    }
-
-    [Test]
-    [RunOn(OS.Linux)]
-    public async Task pty_の子には_mado_の環境変数を渡さない()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        Environment.SetEnvironmentVariable("MADO_PTY_TEST_SECRET", "leak");
-        try
-        {
-            await using var pty = PosixPty.Start("/bin/sh", ["-c", "echo \"secret:[$MADO_PTY_TEST_SECRET] path:[$PATH]\""], 80, 24);
-            var text = await ReadToEnd(pty);
-            await Assert.That(text).Contains("secret:[]");
-            await Assert.That(text).DoesNotContain("path:[]");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MADO_PTY_TEST_SECRET", null);
-        }
-    }
-
-    [Test]
-    [RunOn(OS.Linux)]
-    public async Task pty_は子が入力を読まなくても書き込みで止まらず_取り消せる()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        await using var pty = PosixPty.Start("/bin/sh", ["-c", "sleep 60"], 80, 24);
-        // 端末の入力の溜め(4KB ほど)より大きく書く。Linux は溢れた分を捨てて返すことが多いが、溜めが埋まって待つときも
-        // ct で 1 秒で抜ける。どちらでも 1 秒ほどで戻る(塞がって戻らないのは失敗)
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        var big = new byte[256 * 1024];
-        Array.Fill(big, (byte)'a');
-        var write = Task.Run(async () =>
-        {
-            try { await pty.WriteAsync(big, cts.Token); }
-            catch (OperationCanceledException) { }
-        });
-        await Assert.That(await Task.WhenAny(write, Task.Delay(TimeSpan.FromSeconds(5)))).IsSameReferenceAs(write);
-    }
-
-    [Test]
-    [RunOn(OS.Linux)]
-    public async Task Linux_では平文の_talosconfig_の場所をそのまま_talosctl_に渡す()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        var dir = Directory.CreateTempSubdirectory("mado-talos-").FullName;
-        var config = Path.Combine(dir, "talosconfig");
-        File.WriteAllBytes(config, Talosconfig(new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero)));
-        await Assert.That(TalosSecret.NotAfterOf(config)).IsEqualTo(new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero));
-        // 偽の talosctl。受け取った引数を書いて終わる
-        var exe = Path.Combine(dir, "talosctl");
-        File.WriteAllText(exe, "#!/bin/sh\necho \"args: $*\"\n");
-        File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        var o = new TalosOptions(config, "10.10.0.4", ["10.10.0.4"], exe);
-        await using (var term = await TalosTerminal.Start(o, 80, 24, _ => { }))
-        {
-            var text = await ReadToEnd(term);
-            await Assert.That(text).Contains($"args: --talosconfig {config} --nodes 10.10.0.4 --endpoints 10.10.0.4 dashboard");
-            await Assert.That(term.ExitCode).IsEqualTo(0);
-        }
-        var r = await TalosPowerCommand.Run(o, TalosPower.Reboot, _ => { }, CancellationToken.None);
-        await Assert.That(r.Ok).IsTrue();
-        // 読めない talosconfig は動かす前に理由を返す
-        var e = Assert.Throws<TalosStartException>(() => TalosTerminal.Spawn(o with { Talosconfig = Path.Combine(dir, "none") }, _ => [], 80, 24, _ => { }));
-        await Assert.That(e.Reason).IsEqualTo("talosconfig unreadable");
-    }
-
-    static async Task ReadUntil(ITerminal t, string want)
-    {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var all = new StringBuilder();
-        var b = new byte[4096];
-        while (!all.ToString().Contains(want, StringComparison.Ordinal))
-        {
-            var n = await t.ReadAsync(b, cts.Token);
-            if (n == 0) throw new InvalidOperationException($"{want} の前に終わった: {all}");
-            all.Append(Encoding.UTF8.GetString(b, 0, n));
-        }
-    }
-
-    static async Task<string> ReadToEnd(ITerminal t)
-    {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var all = new MemoryStream();
-        var b = new byte[4096];
-        int n;
-        while ((n = await t.ReadAsync(b, cts.Token)) > 0) all.Write(b, 0, n);
-        return Encoding.UTF8.GetString(all.ToArray());
     }
 }

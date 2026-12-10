@@ -1,19 +1,89 @@
-// Talos のダッシュボード(talosctl dashboard)。mado が talosctl を擬似端末(Windows は ConPTY、Linux は pty)で動かし、その入出力を /ws/talos で中継する。
-// 画面は SOL と同じ見た目の端末(xterm.js。talos/view.ts)に出す。最初のテキストのメッセージで使い捨てのトークンと端末の大きさを送り、
-// あとはバイナリがキー入力と画面、テキストの {"cols","rows"} が大きさの変更。動かすコマンドは mado.json だけで決まる。
+// Talos のダッシュボード。mado が Talos API(mTLS、talosconfig は mado の側)を読み、/ws/talos で JSON のテキストとして流してくる。
+// 最初のテキストのメッセージで使い捨てのトークンを送るだけで、あとは受け取るだけ(読む先と鍵は mado.json で決まる)。
+//   {"t":"stat", …}       2 秒ごとの中身(ホスト名・版・稼働時間・CPU・メモリ・負荷・プロセス・サービス)
+//   {"t":"log", …}        ログの行(kernel と machined)。reset はつなぎ直したので前の行を消す
+//   {"t":"error", …}      読めなかった(ノードが止まっているなど)。mado は読み直し続け、読めたら stat に戻る
+// 画面(talos/view.ts)はこの値を並べるだけで、ここに文と並べ方の決まりを置く。
 
 /** 最初のメッセージ */
-export function helloMessage(
-  token: string,
-  cols: number,
-  rows: number,
-): string {
-  return JSON.stringify({ token, cols, rows });
+export function helloMessage(token: string): string {
+  return JSON.stringify({ token });
 }
 
-/** 端末の大きさが変わったとき */
-export function resizeMessage(cols: number, rows: number): string {
-  return JSON.stringify({ cols, rows });
+export type TalosCpu = {
+  usage?: number;
+  user?: number;
+  system?: number;
+  iowait?: number;
+  cores: number;
+};
+export type TalosMemory = {
+  total: number;
+  used: number;
+  available: number;
+  cached: number;
+  buffers: number;
+};
+export type TalosTop = {
+  pid: number;
+  name: string;
+  cpu?: number;
+  rss: number;
+  threads: number;
+  state: string;
+};
+export type TalosService = {
+  id: string;
+  state: string;
+  health: "ok" | "fail" | "unknown";
+  message?: string;
+};
+export type TalosStat = {
+  t: "stat";
+  hostname?: string;
+  version?: string;
+  boot?: number;
+  now: number;
+  cpu?: TalosCpu;
+  memory?: TalosMemory;
+  load?: number[];
+  procs?: { total?: number; running: number; blocked: number };
+  top?: TalosTop[];
+  services?: TalosService[];
+  errors?: string[];
+};
+export type TalosLog = {
+  t: "log";
+  source: "kernel" | "machined";
+  lines: string[];
+  reset?: boolean;
+};
+export type TalosError = { t: "error"; reason: string; detail?: string };
+export type TalosMessage = TalosStat | TalosLog | TalosError;
+
+/** mado のメッセージを読む。知らない形は undefined(新しい mado が足したものは読み飛ばす) */
+export function parseMessage(data: unknown): TalosMessage | undefined {
+  if (typeof data !== "string") return undefined;
+  let m: unknown;
+  try {
+    m = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (typeof m !== "object" || m === null) return undefined;
+  const t = (m as { t?: unknown }).t;
+  if (t === "stat" && typeof (m as TalosStat).now === "number")
+    return m as TalosStat;
+  if (
+    t === "log" &&
+    Array.isArray((m as TalosLog).lines) &&
+    ((m as TalosLog).source === "kernel" ||
+      (m as TalosLog).source === "machined")
+  )
+    return m as TalosLog;
+  if (t === "error" && typeof (m as TalosError).reason === "string")
+    return m as TalosError;
+  return undefined;
 }
 
 /** 期限がこの日数を切ったら、バーで知らせる */
@@ -41,35 +111,47 @@ export function expiryNote(
   return undefined;
 }
 
-/** mado が閉じた理由(短い英語)を、次にすることが分かる文にする */
+/** mado が閉じた理由(始められなかったとき。短い英語)を、次にすることが分かる文にする */
 export function explainDashboardError(reason: string): string {
-  const exited = /^exited (-?\d+)$/.exec(reason);
-  if (exited)
-    return exited[1] === "0"
-      ? "ダッシュボードを終了しました"
-      : `talosctl が終了しました(終了コード ${exited[1]})。証明書の期限が切れていないか、ノードに届くかを確かめてください`;
   switch (reason) {
     case "token rejected":
       return "この先ではダッシュボードを使えません。mado.json の先の type が talos か確かめてください";
-    case "talosctl not found":
-      return "talosctl が見つかりません。mado.json の talos の先の talosctl に場所を書くか、PATH に置いてください";
     case "talosconfig unreadable":
-      return "talosconfig を開けません。mado.json の talos の先の talosconfig の場所を確かめてください";
+      return "talosconfig を開けません。mado.json の talos の先の talosconfig の場所と中身を確かめてください";
+    case "key not supported":
+      return "この talosconfig の鍵の形(Ed25519)は Windows の mado では使えません。Linux のコンテナの mado で開いてください";
     case "busy":
       return "開いているダッシュボードが多すぎます。ほかを閉じてから開いてください";
-    case "not supported":
-      return "この mado は Windows でも Linux でもないため、ダッシュボードを使えません";
-    case "start failed":
-      return "talosctl を起動できませんでした。mado のログを確かめてください";
     case "":
     case "closed":
-      return "ダッシュボードを終了しました";
+      return "ダッシュボードを閉じました";
     default:
-      return reason;
+      return explainTalosError(reason);
   }
 }
 
-/** Talos の電源の操作(POST /api/talos/<名前>/<key>)。mado は talosctl shutdown / reboot --wait=false を動かす */
+/** Talos API を読めなかった理由を文にする(ダッシュボードの error と電源の操作で共通) */
+export function explainTalosError(reason: string, detail?: string): string {
+  const more = detail ? `(${detail})` : "";
+  switch (reason) {
+    case "unreachable":
+      return `Talos のノードに届きません${more}。止まっているか、起動の途中かもしれません`;
+    case "tls failed":
+      return `Talos の証明書を確かめられません${more}。talosconfig と node のアドレスを確かめてください`;
+    case "permission denied":
+      return "鍵に権限がありません(os:operator が要ります)。talosconfig を作り直してください";
+    case "unauthenticated":
+      return "Talos が鍵を受け付けません。証明書の期限が切れていないか確かめ、talosconfig を作り直してください";
+    case "timeout":
+      return "Talos が返事をしません。時間をおいて開き直してください";
+    case "api error":
+      return `Talos API が失敗を返しました${more}`;
+    default:
+      return detail ? `${reason}: ${detail}` : reason;
+  }
+}
+
+/** Talos の電源の操作(POST /api/talos/<名前>/<key>)。mado は Talos API の Shutdown / Reboot を頼む */
 export type TalosPowerAction = {
   key: "shutdown" | "reboot";
   label: string;
@@ -89,7 +171,7 @@ export const TALOS_POWER: TalosPowerAction[] = [
   },
 ];
 
-/** /api/talos/<名前>/<操作> の返事。reason は失敗の短い英語、detail は talosctl が最後に書いた行 */
+/** /api/talos/<名前>/<操作> の返事。reason は失敗の短い英語、detail は詳しい文 */
 export type TalosPowerResult = {
   ok: boolean;
   reason?: string;
@@ -106,28 +188,84 @@ export function explainPowerResult(
       text: `${action.label}を受け付けました。Talos が止める準備をしています`,
       kind: "ok",
     };
-  const detail = r.detail ?? "";
   let why: string;
-  if (/PermissionDenied|not authorized/i.test(detail))
-    why =
-      "鍵に権限がありません(os:operator が要ります)。talosconfig を作り直してください";
-  else if (r.reason === "busy")
+  if (r.reason === "busy")
     why = "ほかの電源の操作が動いています。終わってから押してください";
-  else if (r.reason === "timeout") why = "talosctl が 60 秒たっても返りません";
-  else if (r.reason === "not supported")
-    why =
-      "この mado は Windows でも Linux でもないため、talosctl を動かせません";
-  else if (r.reason && /^exited -?\d+$/.test(r.reason))
-    why = detail || `talosctl が終了しました(${r.reason})`;
+  else if (r.reason === "timeout") why = "Talos が 60 秒たっても返りません";
   else why = explainDashboardError(r.reason ?? "");
+  if (r.reason === "api error" && r.detail) why = r.detail;
   return { text: `${action.label}できませんでした: ${why}`, kind: "error" };
+}
+
+// ---- 数の書き方 ----
+
+/** バイトを GiB / MiB で(1 桁の小数) */
+export function formatBytes(n: number): string {
+  const gib = n / 2 ** 30;
+  if (gib >= 1) return `${gib.toFixed(1)} GiB`;
+  return `${(n / 2 ** 20).toFixed(0)} MiB`;
+}
+
+/** 稼働時間。日があれば日と時間、なければ時間と分 */
+export function formatUptime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const d = Math.floor(s / 86_400);
+  const h = Math.floor((s % 86_400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d} 日 ${h} 時間`;
+  if (h > 0) return `${h} 時間 ${m} 分`;
+  return `${m} 分`;
+}
+
+/** 割合(%)。無ければ「—」 */
+export function formatPercent(v: number | undefined): string {
+  return v === undefined ? "—" : `${v.toFixed(1)}%`;
+}
+
+// ---- 並べ方(強弱は順位で付ける) ----
+
+/** サービスが困っているか。健康の確かめに落ちたか、止まるはずでないのに Failed */
+export function serviceTrouble(s: TalosService): boolean {
+  return s.health === "fail" || s.state === "Failed";
+}
+
+/** サービスは困っているものを上に、あとは名前の順 */
+export function rankServices(services: TalosService[]): TalosService[] {
+  return [...services].sort(
+    (a, b) =>
+      Number(serviceTrouble(b)) - Number(serviceTrouble(a)) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
+/** ログの行を覚えておく数(ログごと) */
+export const LOG_LINES = 500;
+
+/** ログの行を溜める。古いものから捨てる */
+export class LogBuffer {
+  private lines: string[] = [];
+  constructor(private readonly max = LOG_LINES) {}
+
+  push(m: TalosLog): void {
+    if (m.reset) this.lines = [];
+    this.lines.push(...m.lines);
+    if (this.lines.length > this.max)
+      this.lines.splice(0, this.lines.length - this.max);
+  }
+
+  get text(): string {
+    return this.lines.join("\n");
+  }
+
+  get length(): number {
+    return this.lines.length;
+  }
 }
 
 /** WebSocket のうち使うところ。試験では偽物を渡す */
 export type DashSocket = {
-  binaryType: BinaryType;
   readonly readyState: number;
-  send(data: string | Uint8Array<ArrayBuffer>): void;
+  send(data: string): void;
   close(): void;
   addEventListener(type: "open" | "error", f: () => void): void;
   addEventListener(type: "close", f: (e: { reason: string }) => void): void;
@@ -135,8 +273,8 @@ export type DashSocket = {
 };
 
 export class DashboardSession {
-  /** 画面に出すバイト */
-  onData?: (b: Uint8Array) => void;
+  /** mado が送ってきたもの */
+  onMessage?: (m: TalosMessage) => void;
   /** 閉じたら、閉じた理由(mado の短い英語)で解決する */
   readonly done: Promise<string>;
   private finish!: (reason: string) => void;
@@ -146,7 +284,8 @@ export class DashboardSession {
       this.finish = r;
     });
     ws.addEventListener("message", (e) => {
-      if (e.data instanceof ArrayBuffer) this.onData?.(new Uint8Array(e.data));
+      const m = parseMessage(e.data);
+      if (m) this.onMessage?.(m);
     });
     ws.addEventListener("close", (e) => this.finish(e.reason));
   }
@@ -155,16 +294,13 @@ export class DashboardSession {
   static open(
     url: string,
     token: string,
-    cols: number,
-    rows: number,
     make: (url: string) => DashSocket = (u) => new WebSocket(u),
   ): Promise<DashboardSession> {
     return new Promise((resolve, reject) => {
       const ws = make(url);
-      ws.binaryType = "arraybuffer";
       const session = new DashboardSession(ws);
       ws.addEventListener("open", () => {
-        ws.send(helloMessage(token, cols, rows));
+        ws.send(helloMessage(token));
         resolve(session);
       });
       ws.addEventListener("error", () =>
@@ -173,15 +309,7 @@ export class DashboardSession {
     });
   }
 
-  send(b: Uint8Array): void {
-    if (this.ws.readyState === 1) this.ws.send(b as Uint8Array<ArrayBuffer>);
-  }
-
-  resize(cols: number, rows: number): void {
-    if (this.ws.readyState === 1) this.ws.send(resizeMessage(cols, rows));
-  }
-
-  /** こちらから閉じる。mado が talosctl を止める */
+  /** こちらから閉じる。mado が Talos API を読むのをやめる */
   close(): void {
     this.ws.close();
   }

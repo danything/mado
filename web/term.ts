@@ -1,4 +1,4 @@
-// 端末(xterm.js)。AMT の SOL と Talos のダッシュボードで使う。開くときに読み込む(RDP だけ使うときは xterm.js を読まない)。
+// 端末(xterm.js)。AMT の SOL で使う。開くときに読み込む(RDP だけ使うときは xterm.js を読まない)。
 // 置く場所には class="tty" を付ける(style.css。キー入力を受ける隠れた欄を画面の外に置く)。
 
 export type Xterm = import("@xterm/xterm").Terminal;

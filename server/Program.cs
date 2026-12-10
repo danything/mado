@@ -10,8 +10,8 @@
 //   https://<host>/wt (UDP)     同じ中継を WebTransport(HTTP/3)で。WebTransportRelay.cs と Quic/
 //   https://<host>/api/amt/<name>/wsman  Intel AMT の WS-Man(電源)の中継。Amt.cs
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
-//   wss://<host>/ws/talos       Talos のダッシュボード(talosctl dashboard を擬似端末で動かす)。Talos.cs と ConPty.cs・PosixPty.cs
-//   https://<host>/api/talos/<name>/shutdown|reboot  Talos の電源の操作(talosctl shutdown / reboot --wait=false)
+//   wss://<host>/ws/talos       Talos のダッシュボード(Talos API を読んで JSON で流す)。Talos.cs・TalosApi.cs・TalosTls.cs
+//   https://<host>/api/talos/<name>/shutdown|reboot  Talos の電源の操作(Talos API の Shutdown / Reboot)
 //   http://<host>/.well-known/acme-challenge/*  Let's Encrypt の確認。80 番のほかの道は https へ回す
 //   http://127.0.0.1:8788/status  この PC の中からだけ見られる状態。POST /update で更新をすぐ確かめる
 
@@ -306,9 +306,9 @@ app.Map(AmtRelay.Path, async (HttpContext ctx) =>
         log.Write, CountSession, ctx.RequestAborted);
 });
 
-// Talos のダッシュボード。最初のテキストのメッセージが /api/token のトークンと端末の大きさ。
-// 動かすコマンドは mado.json の talos だけで決まり、ブラウザからは大きさとキー入力しか渡らない
-TerminalStarter startTalos = (talos, cols, rows, _) => TalosTerminal.Start(talos, cols, rows, log.Write);
+// Talos のダッシュボード。最初のテキストのメッセージが /api/token のトークン。
+// 読む先と鍵は mado.json の talos だけで決まり、ブラウザからは何も渡らない(読んだものを JSON で受け取るだけ)
+TalosOpener openTalos = TalosSecret.Open;
 app.Map(TalosRelay.Path, async (HttpContext ctx) =>
 {
     if (ctx.Request.Headers.Origin != origin) { await Text(403, "origin が違います").ExecuteAsync(ctx); return; }
@@ -316,14 +316,14 @@ app.Map(TalosRelay.Path, async (HttpContext ctx) =>
     if (!ctx.WebSockets.IsWebSocketRequest) { await Text(400, "WebSocket で接続してください").ExecuteAsync(ctx); return; }
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
     await TalosRelay.Serve(user.Name, ws, auth => tokens.Consume(auth, user.Sub) is { } t ? config.Talos(t.Target) : null,
-        startTalos,
+        openTalos,
         log.Write, CountSession, ctx.RequestAborted);
 });
 
-// Talos の電源の操作(talosctl shutdown / reboot --wait=false)。WS-Man と同じく Origin とログインを確かめ、talos の先だけ。
-// ブラウザが選べるのは先の名前と操作の 2 つだけで、コマンドは TalosCommand.PowerArguments で決まる。誰が頼んだかを残す
+// Talos の電源の操作(Talos API の Shutdown / Reboot)。WS-Man と同じく Origin とログインを確かめ、talos の先だけ。
+// ブラウザが選べるのは先の名前と操作の 2 つだけ。誰が頼んだかを残す
 var talosPowerGate = new SemaphoreSlim(1, 1);
-TalosPowerRunner runTalosPower = (talos, action, ct) => TalosPowerCommand.Run(talos, action, log.Write, ct);
+TalosPowerRunner runTalosPower = (talos, action, ct) => TalosPowerCommand.Run(talos, action, openTalos, log.Write, ct);
 app.MapPost("/api/talos/{name}/{action}", async (HttpContext ctx, string name, string action) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
@@ -337,7 +337,7 @@ app.MapPost("/api/talos/{name}/{action}", async (HttpContext ctx, string name, s
     try
     {
         log.Write($"{user.Name}: talos {action} {target.Name} (node {talos.Node}) を頼んだ");
-        // ブラウザが閉じても、頼んだ操作は最後まで動かす(talosctl は --wait=false ですぐ返る)
+        // ブラウザが閉じても、頼んだ操作は最後まで動かす(Talos は受け付けたらすぐ返る)
         var r = await runTalosPower(talos, p, app.Lifetime.ApplicationStopping);
         log.Write($"{user.Name}: talos {action} {target.Name} → {(r.Ok ? "受け付けた" : $"{r.Reason}{(r.Detail is null ? "" : $": {r.Detail}")}")}");
         return Results.Json(r, ApiJson.Default.TalosPowerResult);

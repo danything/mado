@@ -1,0 +1,187 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// A trimmed copy of api/machine/machine.proto from siderolabs/talos v1.15.0-rc.0
+// (https://github.com/siderolabs/talos/blob/v1.15.0-rc.0/api/machine/machine.proto).
+// Modified for mado: only the RPCs and messages of the dashboard and the power actions are kept,
+// and fields mado does not use (and the types only they need) are removed. Field numbers are unchanged.
+// mado does not compile this file: server/TalosApi.cs reads the wire format by hand,
+// and tests/TalosApiTests.cs checks the field numbers there against this file.
+
+syntax = "proto3";
+
+package machine;
+
+import "common/common.proto";
+import "google/protobuf/empty.proto";
+
+// The machine service definition.
+service MachineService {
+  rpc Dmesg(DmesgRequest) returns (stream common.Data);
+  rpc Hostname(google.protobuf.Empty) returns (HostnameResponse);
+  rpc LoadAvg(google.protobuf.Empty) returns (LoadAvgResponse);
+  rpc Logs(LogsRequest) returns (stream common.Data);
+  rpc Memory(google.protobuf.Empty) returns (MemoryResponse);
+  rpc Processes(google.protobuf.Empty) returns (ProcessesResponse);
+  rpc Reboot(RebootRequest) returns (RebootResponse);
+  rpc ServiceList(google.protobuf.Empty) returns (ServiceListResponse);
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+  rpc SystemStat(google.protobuf.Empty) returns (SystemStatResponse);
+  rpc Version(google.protobuf.Empty) returns (VersionResponse);
+}
+
+// rpc reboot
+// The reboot message containing the reboot status.
+message RebootRequest {
+  enum Mode {
+    DEFAULT = 0;
+    POWERCYCLE = 1;
+    FORCE = 2;
+  }
+  Mode mode = 1;
+}
+message Reboot {
+  common.Metadata metadata = 1;
+  string actor_id = 2;
+}
+message RebootResponse {
+  repeated Reboot messages = 1;
+}
+
+// rpc shutdown
+// The messages message containing the shutdown status.
+message ShutdownRequest {
+  // Force indicates whether node should shutdown without first cordening and draining
+  bool force = 1;
+}
+message Shutdown {
+  common.Metadata metadata = 1;
+  string actor_id = 2;
+}
+message ShutdownResponse {
+  repeated Shutdown messages = 1;
+}
+
+// rpc servicelist
+message ServiceList {
+  common.Metadata metadata = 1;
+  repeated ServiceInfo services = 2;
+}
+message ServiceListResponse {
+  repeated ServiceList messages = 1;
+}
+message ServiceInfo {
+  string id = 1;
+  string state = 2;
+  ServiceHealth health = 4;
+}
+message ServiceHealth {
+  bool unknown = 1;
+  bool healthy = 2;
+  string last_message = 3;
+}
+
+// rpc processes
+message ProcessesResponse {
+  repeated Process messages = 1;
+}
+message Process {
+  common.Metadata metadata = 1;
+  repeated ProcessInfo processes = 2;
+}
+message ProcessInfo {
+  int32 pid = 1;
+  string state = 3;
+  int32 threads = 4;
+  double cpu_time = 5;
+  uint64 resident_memory = 7;
+  string command = 8;
+  string executable = 9;
+}
+
+// rpc logs
+message LogsRequest {
+  string namespace = 1;
+  string id = 2;
+  bool follow = 4;
+  int32 tail_lines = 5;
+}
+
+// rpc version
+message VersionResponse {
+  repeated Version messages = 1;
+}
+message Version {
+  common.Metadata metadata = 1;
+  VersionInfo version = 2;
+}
+message VersionInfo {
+  string tag = 1;
+}
+
+// rpc hostname
+message HostnameResponse {
+  repeated Hostname messages = 1;
+}
+message Hostname {
+  common.Metadata metadata = 1;
+  string hostname = 2;
+}
+
+// rpc loadavg
+message LoadAvgResponse {
+  repeated LoadAvg messages = 1;
+}
+message LoadAvg {
+  common.Metadata metadata = 1;
+  double load1 = 2;
+  double load5 = 3;
+  double load15 = 4;
+}
+
+// rpc systemstat
+message SystemStatResponse {
+  repeated SystemStat messages = 1;
+}
+message SystemStat {
+  common.Metadata metadata = 1;
+  uint64 boot_time = 2;
+  CPUStat cpu_total = 3;
+  repeated CPUStat cpu = 4;
+  uint64 process_running = 9;
+  uint64 process_blocked = 10;
+}
+message CPUStat {
+  double user = 1;
+  double nice = 2;
+  double system = 3;
+  double idle = 4;
+  double iowait = 5;
+  double irq = 6;
+  double soft_irq = 7;
+  double steal = 8;
+}
+
+// rpc memory
+message MemoryResponse {
+  repeated Memory messages = 1;
+}
+message Memory {
+  common.Metadata metadata = 1;
+  MemInfo meminfo = 2;
+}
+message MemInfo {
+  uint64 memtotal = 1;
+  uint64 memfree = 2;
+  uint64 memavailable = 3;
+  uint64 buffers = 4;
+  uint64 cached = 5;
+}
+
+// rpc dmesg
+// The request message containing the process name.
+message DmesgRequest {
+  bool follow = 1;
+  bool tail = 2;
+}

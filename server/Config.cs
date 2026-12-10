@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Mado;
 
-/// <summary>つなぐ先の種類。RDP の PC、Intel AMT(電源と SOL)、Talos のダッシュボード(talosctl dashboard)</summary>
+/// <summary>つなぐ先の種類。RDP の PC、Intel AMT(電源と SOL)、Talos のダッシュボード(Talos API)</summary>
 internal enum TargetKind { Rdp, Amt, Talos }
 
 /// <summary>
@@ -144,11 +144,11 @@ internal sealed record Config(
             var type = t.Type ?? "rdp";
             if (type == "talos")
             {
-                Add(ReadTalosTarget(t, at, dir), at);
+                Add(ReadTalosTarget(t, at, dir, warnings), at);
                 continue;
             }
             if (t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null)
-                throw new ConfigException($"{at}: talosconfig・node・endpoints・talosctl は type が talos のときだけ");
+                throw new ConfigException($"{at}: talosconfig・node・endpoints は type が talos のときだけ");
             if (string.IsNullOrEmpty(t.Host)) throw new ConfigException($"{at}.host が要る");
             var name = t.Name ?? t.Host;
             if (name == "") throw new ConfigException($"{at}.name は空でない文字列");
@@ -173,7 +173,7 @@ internal sealed record Config(
                     if (t.Talos is { } old)
                     {
                         var talosName = $"{name} のダッシュボード";
-                        Add(TalosTarget(talosName, ReadTalos(old.Talosconfig, old.Node, old.Endpoints, old.Talosctl, $"{at}.talos", dir)), at);
+                        Add(TalosTarget(talosName, ReadTalos(old.Talosconfig, old.Node, old.Endpoints, old.Talosctl, $"{at}.talos", dir, warnings)), at);
                         warnings.Add($"{at}.talos は古い形。「{talosName}」(type が talos の先)として読んだ。" +
                             "{ \"type\": \"talos\", \"talosconfig\": …, \"node\": … } の先に書き直して(docs/talos.md)");
                     }
@@ -187,21 +187,24 @@ internal sealed record Config(
 
     static Target TalosTarget(string name, TalosOptions o) => new(name, o.Node, Target.TalosApi, TargetKind.Talos, Talos: o);
 
-    /// <summary>type が talos の先。host・port・tls・cert_sha256 は書かない(つなぐのは talosctl で、行き先は node と endpoints)</summary>
-    static Target ReadTalosTarget(RawTarget t, string at, string dir)
+    /// <summary>type が talos の先。host・port・tls・cert_sha256 は書かない(行き先は node と endpoints)</summary>
+    static Target ReadTalosTarget(RawTarget t, string at, string dir, List<string> warnings)
     {
         if (t.Host is not null || t.Port is not null || t.Tls is not null || t.CertSha256 is not null || t.Talos is not null)
             throw new ConfigException($"{at}: type が talos の先には host・port・tls・cert_sha256・talos を書かない(node と endpoints に書く)");
         if (string.IsNullOrEmpty(t.Name)) throw new ConfigException($"{at}.name が要る");
-        return TalosTarget(t.Name, ReadTalos(t.Talosconfig, t.Node, t.Endpoints, t.Talosctl, at, dir));
+        return TalosTarget(t.Name, ReadTalos(t.Talosconfig, t.Node, t.Endpoints, t.Talosctl, at, dir, warnings));
     }
 
     /// <summary>
-    /// talos の先の設定。talosctl に渡すのはこの値だけで、ブラウザからは何も足せない。
-    /// node と endpoints はアドレスかホスト名だけ(- で始まる値は talosctl のフラグに読まれるので弾く)。endpoints の既定は node
+    /// talos の先の設定。Talos API に頼むのはこの値だけで、ブラウザからは何も足せない。
+    /// node と endpoints はアドレスかホスト名だけ。endpoints の既定は node。
+    /// talosctl は v0.18 まで(talosctl を動かしていたころ)の項目で、今は読み飛ばして知らせる
     /// </summary>
-    static TalosOptions ReadTalos(string? talosconfig, string? node, List<string>? endpointList, string? talosctl, string at, string dir)
+    static TalosOptions ReadTalos(string? talosconfig, string? node, List<string>? endpointList, string? talosctl, string at, string dir, List<string> warnings)
     {
+        if (talosctl is not null)
+            warnings.Add($"{at}.talosctl は使わなくなった(Talos API を直接読む)。消してよい(docs/talos.md)");
         if (string.IsNullOrEmpty(talosconfig)) throw new ConfigException($"{at}.talosconfig が要る(talosconfig の場所。Windows では DPAPI で保護したもの)");
         if (string.IsNullOrEmpty(node)) throw new ConfigException($"{at}.node が要る");
         if (!TalosOptions.IsHost(node)) throw new ConfigException($"{at}.node はアドレスかホスト名 ({node})");
@@ -209,10 +212,7 @@ internal sealed record Config(
         if (endpoints.Count == 0) throw new ConfigException($"{at}.endpoints は 1 つ以上の配列");
         foreach (var e in endpoints)
             if (!TalosOptions.IsHost(e)) throw new ConfigException($"{at}.endpoints はアドレスかホスト名の配列 ({e})");
-        if (talosctl == "") throw new ConfigException($"{at}.talosctl は空でない文字列(書かなければ PATH から探す)");
-        return new TalosOptions(
-            Path.GetFullPath(talosconfig, dir), node, endpoints,
-            talosctl is null ? null : Path.GetFullPath(talosctl, dir));
+        return new TalosOptions(Path.GetFullPath(talosconfig, dir), node, endpoints);
     }
 
     /// <summary>指紋を大文字の 16 進 64 文字にする。: や空白は無視する。形が違えば null</summary>
@@ -302,7 +302,7 @@ internal sealed record Config(
         public string? Node { get; set; }
         /// <summary>talos だけ。既定は node</summary>
         public List<string>? Endpoints { get; set; }
-        /// <summary>talos だけ。talosctl の場所。無ければ PATH から探す</summary>
+        /// <summary>v0.18 までの talosctl の場所。今は使わず、書いてあれば知らせる</summary>
         public string? Talosctl { get; set; }
     }
     /// <summary>v0.13 の targets[].talos</summary>
@@ -311,7 +311,7 @@ internal sealed record Config(
         public string? Talosconfig { get; set; }
         public string? Node { get; set; }
         public List<string>? Endpoints { get; set; }
-        /// <summary>talosctl.exe の場所。無ければ PATH から探す</summary>
+        /// <summary>v0.18 までの talosctl.exe の場所。今は使わず、書いてあれば知らせる</summary>
         public string? Talosctl { get; set; }
     }
     internal sealed class RawStatus { public int? Port { get; set; } }
