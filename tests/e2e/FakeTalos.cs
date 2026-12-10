@@ -131,22 +131,60 @@ sealed class FakeTalos : IAsyncDisposable
                 break;
             case "LoadAvg": w.Msg(1, m => m.Dbl(2, 0.5).Dbl(3, 0.25).Dbl(4, 0.1)); break;
             case "Processes":
-                w.Msg(1, m => m
-                    .Msg(2, p => p.Var(1, 1).Str(3, "S").Var(4, 1).Dbl(5, 1).Var(7, 4096).Str(8, "init"))
-                    .Msg(2, p => p.Var(1, 42).Str(3, "S").Var(4, 12).Dbl(5, 2).Var(7, 1 << 20).Str(8, "kubelet")));
+                // 本物のノードと同じくらいの数(mado は CPU の多い順に 10 行出す)。CPU の時間は呼ぶたびに進む
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+                w.Msg(1, m =>
+                {
+                    foreach (var (pid, name, share, rss) in Processes)
+                        m.Msg(2, p => p.Var(1, pid).Str(3, "S").Var(4, 8).Dbl(5, now * share).Var(7, rss << 20).Str(8, name));
+                });
                 break;
             case "ServiceList":
-                w.Msg(1, m => m
-                    .Msg(2, s => s.Str(1, "etcd").Str(2, "Running").Msg(4, h => h.Bool(2, true)))
-                    .Msg(2, s => s.Str(1, "kubelet").Str(2, "Running").Msg(4, h => h.Str(3, "not ready"))));
+                // 本物と同じ 14 個。kubelet だけ健康の確かめに落ちている(上に並ぶ)
+                w.Msg(1, m =>
+                {
+                    foreach (var id in Services)
+                        m.Msg(2, s => s.Str(1, id).Str(2, "Running").Msg(4, h => _ = id == "kubelet" ? h.Str(3, "not ready") : h.Bool(2, true)));
+                });
                 break;
-            case "Dmesg": return [new W().Bytes(2, "e2e: kernel hello"u8.ToArray()).ToArray()];
-            case "Logs": return [new W().Bytes(2, "e2e: machined hello\n"u8.ToArray()).ToArray()];
+            // Dmesg は 1 行ずつ、改行なしで来る。長い行も混ぜる(画面で重ならないこと・読めることを見る)
+            case "Dmesg": return [.. KernelLines.Select(l => new W().Bytes(2, Encoding.UTF8.GetBytes(l)).ToArray())];
+            case "Logs": return [new W().Bytes(2, Encoding.UTF8.GetBytes(string.Concat(MachinedLines.Select(l => l + "\n")))).ToArray()];
             case "Shutdown" or "Reboot": w.Msg(1, _ => { }); break;
             default: return null;
         }
         return [w.ToArray()];
     }
+
+    /// <summary>本物のノード(Talos 1.15)のサービス</summary>
+    static readonly string[] Services =
+        ["apid", "auditd", "containerd", "cri", "dashboard", "etcd", "kubelet", "machined", "sandboxd", "syslogd", "trustd", "udevd", "ext-iscsid", "ext-tailscale"];
+
+    /// <summary>(PID, 名前, CPU の割合, メモリ MiB)。名前は本物と同じく 15 文字で切れている</summary>
+    static readonly (ulong Pid, string Name, double Share, ulong Rss)[] Processes =
+    [
+        (4513, "cilium-agent", 1.8, 283), (1, "init", 0.3, 173), (41789, "argocd-applicat", 0.14, 307), (3394, "containerd", 0.13, 157),
+        (15513, "kube-apiserver", 0.12, 963), (12398, "kubelet", 0.11, 190), (1878, "dashboard", 0.08, 100), (29606, "clickhouse-serv", 0.07, 685),
+        (2653, "etcd", 0.04, 149), (396, "systemd-udevd", 0.03, 8), (3001, "machined", 0.02, 96), (3022, "apid", 0.01, 40),
+        (3040, "trustd", 0.01, 30), (5120, "coredns", 0.005, 60),
+    ];
+
+    /// <summary>本物の dmesg と同じ形の行(XFS の行は長い)</summary>
+    static readonly string[] KernelLines =
+    [
+        "e2e: kernel hello",
+        .. Enumerable.Range(0, 30).Select(i => i % 5 == 0
+            ? $"kern:  notice: [2026-12-10T02:52:{i:00}.108940619Z]: XFS (dm-75): Mounting V5 Filesystem 00a1e5f7-0212-422d-9564-f0308ca14ab5 on /var/lib/kubelet/pods/0c0d9a6e-6b1c-4f3e-9d7a-3c1f2e8b9a10/volumes/kubernetes.io~csi/pvc-{i:0000}/mount"
+            : $"kern:    info: [2026-12-10T02:52:{i:00}.515677887Z]: eth0: renamed from tmpd45{i:00}"),
+    ];
+
+    /// <summary>本物の machined のログと同じ形の行(1 行が 400 字くらいある)</summary>
+    static readonly string[] MachinedLines =
+    [
+        "e2e: machined hello",
+        .. Enumerable.Range(0, 20).Select(i =>
+            $"2026/12/10 02:51:{i:00}.585747 machined OK [/machine.MachineService/SystemStat] 1.137937ms unary Success {{authorized based on PID (3444) match with service \"apid\" (allowed roles [os:admin os:content-library:reader os:content-library:writer os:etcd:backup os:image:verifier os:impersonator os:meta:writer os:operator os:reader]); authorized ([os:admin os:operator os:reader] includes [os:operator])}} (:authority=localhost;content-type=application/grpc+proto;grpc-accept-encoding=gzip;peer=@;talos-role=os:operator;user-agent=grpc-go/1.85.0)"),
+    ];
 
     static byte[] Frame(byte[] message)
     {

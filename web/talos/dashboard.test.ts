@@ -209,9 +209,11 @@ describe("Talos のダッシュボード", () => {
     const b = new LogBuffer(3);
     b.push({ t: "log", source: "kernel", lines: ["1", "2"] });
     b.push({ t: "log", source: "kernel", lines: ["3", "4"] });
-    expect(b.text).toBe("2\n3\n4");
+    expect(b.rows).toEqual(["2", "3", "4"]);
+    const v = b.version;
     b.push({ t: "log", source: "kernel", lines: ["5"], reset: true });
-    expect(b.text).toBe("5");
+    expect(b.rows).toEqual(["5"]);
     expect(b.length).toBe(1);
+    expect(b.version).toBeGreaterThan(v);
   });
 });

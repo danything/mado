@@ -830,8 +830,10 @@ dialog[open] > article {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  display: grid;
-  grid-template-rows: auto auto auto auto minmax(16rem, 1fr);
+  /* 段は中身の高さのまま縦に積む(縮めて下の段に被せない)。入りきらなければ画面ごとスクロールする。
+   * 残りの高さはログの段(.talos-logs)だけが使う */
+  display: flex;
+  flex-direction: column;
   gap: 1.25rem;
   padding: 1rem 1.25rem 1.25rem;
   color: var(--mado-on-video);
@@ -866,7 +868,7 @@ dialog[open] > article {
 }
 .talos-meters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   gap: 1rem 2rem;
 }
 .meter {
@@ -925,17 +927,34 @@ dialog[open] > article {
 #talos-errors {
   font-size: 0.8125rem;
 }
+/* 読めなかったものが無ければ、段の間を空けない */
+#talos-errors:empty {
+  display: none;
+}
+/* 段は縮まない(中身より低くして下の段に被せない) */
+.talos-head,
+.talos-meters,
+.talos-lists {
+  flex: none;
+}
 .talos-lists,
 .talos-logs {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
   gap: 1.25rem 2rem;
-  min-height: 0;
+}
+/* ログの段は残りの高さまで伸びる */
+.talos-logs {
+  flex: 1 0 auto;
 }
 .talos-lists section,
 .talos-logs section {
   min-width: 0;
   margin: 0;
+}
+/* 幅が足りなければ、表は枠の中で横にスクロールする(隣に被せない) */
+.talos-lists section {
+  overflow-x: auto;
 }
 .talos-logs section {
   display: flex;
@@ -1007,11 +1026,11 @@ dialog[open] > article {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-/* ログ。線で区切るだけで塗らない */
+/* ログ。線で区切るだけで塗らない。16rem から段の残りまで伸び、中はこの枠の中でスクロールする */
 .talos-logs pre {
-  flex: 1;
+  flex: 1 1 auto;
+  height: 16rem;
   min-height: 12rem;
-  max-height: 40vh;
   margin: 0;
   padding: 0.5rem 0 0;
   overflow: auto;
@@ -1021,8 +1040,17 @@ dialog[open] > article {
   color: var(--mado-on-video);
   font-size: 0.75rem;
   line-height: 1.45;
+}
+/* 1 行ずつ(view.ts の flushLogs)。長い行は語の切れ目で折り返し、続きは字下げして次の行と見分ける */
+.talos-logs pre > span {
+  display: block;
+  padding-left: 2em;
+  text-indent: -2em;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.talos-logs pre > span + span {
+  margin-top: 0.125rem;
 }
 .talos-logs pre:focus-visible {
   outline: 2px solid var(--talos-line);

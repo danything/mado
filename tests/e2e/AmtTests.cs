@@ -125,7 +125,7 @@ public class AmtTests
         checks.Check(r.GetProperty("boot").TryGetProperty("result", out var br) && br.GetInt32() == 0, $"IDE-R から起動の設定と電源の操作 ({S("boot")})");
         // 8. Talos のダッシュボード: /ws/talos は talos の先のトークンだけを受ける。
         // mado が偽の Talos API(FakeTalos.cs)を mTLS で読み、ホスト名とサービスの数の入った stat と、カーネルと machined のログを流す
-        checks.Check(S("dashTalos") == $"{FakeTalos.Hostname}/2", $"Talos の先のトークンで Talos API を読んで流す ({S("dashTalos")})");
+        checks.Check(S("dashTalos") == $"{FakeTalos.Hostname}/14", $"Talos の先のトークンで Talos API を読んで流す ({S("dashTalos")})");
         checks.Check(S("dashAmt") == "token rejected", $"AMT の先のトークンではダッシュボードを動かさない ({S("dashAmt")})");
 
         // 9. Talos の電源の操作: Origin・ログイン・先の種類・操作の名前を確かめる。偽の Talos API は受け付ける
@@ -276,6 +276,40 @@ public class AmtTests
     }
 
     static void Fail(string message) => throw new Exception(message);
+
+    /// <summary>
+    /// Talos のダッシュボードの段(頭・メーター・サービス・プロセス・2 つのログ)の矩形が互いに重ならず、
+    /// 中の行(サービスの行・表の行・ログの枠)がその段からはみ出さないことを見る。見つけたものを文で返す(空なら良い)
+    /// </summary>
+    const string TalosOverlaps = """
+        () => {
+          const box = (e) => e.getBoundingClientRect();
+          const name = (e) => e.id || e.getAttribute("aria-labelledby") || e.className || e.tagName;
+          const shown = (e) => { const r = box(e); return r.width > 0 && r.height > 0; };
+          const blocks = [
+            ...document.querySelectorAll("#talos-dash > .talos-head, #talos-dash > .talos-meters, #talos-dash > #talos-errors, .talos-lists > section, .talos-logs > section"),
+          ].filter(shown);
+          const out = [];
+          // 0.5px は小数の丸め
+          const cross = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+          for (let i = 0; i < blocks.length; i++)
+            for (let j = i + 1; j < blocks.length; j++)
+              if (cross(box(blocks[i]), box(blocks[j]))) out.push(`${name(blocks[i])} と ${name(blocks[j])}`);
+          const inside = (child, parent) => {
+            const c = box(child), p = box(parent);
+            return c.top >= p.top - 0.5 && c.bottom <= p.bottom + 0.5;
+          };
+          for (const sel of ["#talos-services li", "#talos-top tr", ".talos-logs pre", "#talos-dash h3"])
+            for (const e of document.querySelectorAll(sel)) {
+              const section = e.closest("section, header, .talos-meters");
+              if (section && !inside(e, section)) out.push(`${sel}「${e.textContent.trim().slice(0, 20)}」が ${name(section)} からはみ出す`);
+            }
+          // 長いログの行は折り返す(横にはみ出さない)
+          for (const pre of document.querySelectorAll(".talos-logs pre"))
+            if (pre.scrollWidth > pre.clientWidth + 1) out.push(`${pre.id} が横にはみ出す`);
+          return out;
+        }
+        """;
 
     const string SaveStateScript = """
         () => JSON.stringify({
@@ -627,7 +661,7 @@ public class AmtTests
         // 困っているサービス(健康の確かめに落ちた kubelet)が上
         var services = await page.EvalOnSelectorAllAsync<string[]>("#talos-services li", "(ls) => ls.map((l) => l.textContent.trim())");
         Console.WriteLine($"Talos のサービス: {string.Join(" / ", services)}");
-        if (services.Length != 2 || !services[0].Contains("kubelet")) Fail($"Talos のサービスの並び: {string.Join(" / ", services)}");
+        if (services.Length != 14 || !services[0].Contains("kubelet")) Fail($"Talos のサービスの並び: {string.Join(" / ", services)}");
         // CPU は 2 回目の読みから(前の回との差)
         await page.WaitForFunctionAsync("() => /%$/.test(document.querySelector(\"#talos-cpu .value\")?.textContent ?? \"\")", null, new() { Timeout = 10000 });
         Console.WriteLine($"Talos: {await page.TextContentAsync("#talos-version")}・CPU {await page.TextContentAsync("#talos-cpu .value")}・メモリ {await page.TextContentAsync("#talos-mem .value")}");
@@ -635,6 +669,26 @@ public class AmtTests
         if (!await page.IsHiddenAsync("#talos-reopen")) Fail("読めているのに「もう一度開く」が出ている");
         await page.WaitForTimeoutAsync(600);
         await page.ScreenshotAsync(new() { Path = E2E.Out("talos.png") });
+        // 本物と同じ量(サービス 14 個・プロセス 10 行・長いログの行)で、どの幅でも段が重ならない
+        await page.WaitForFunctionAsync("() => document.querySelectorAll(\"#talos-top tbody tr\").length === 10 && document.querySelectorAll(\"#talos-log-machined > span\").length > 10", null, new() { Timeout = 10000 });
+        foreach (var (w, h) in new[] { (1850, 813), (1280, 720), (390, 844) })
+        {
+            await page.SetViewportSizeAsync(w, h);
+            await page.WaitForTimeoutAsync(300);
+            var overlaps = await page.EvaluateAsync<string[]>(TalosOverlaps);
+            Console.WriteLine($"Talos の段の重なり({w}×{h}): {(overlaps.Length == 0 ? "なし" : string.Join(" / ", overlaps))}");
+            if (overlaps.Length > 0) Fail($"Talos の段が重なる({w}×{h}): {string.Join(" / ", overlaps)}");
+            await page.ScreenshotAsync(new() { Path = E2E.Out($"talos-{w}.png") });
+            if (w < 600)
+            {
+                // 狭い幅では段が縦に並び、ダッシュボードごとスクロールしてログまで行ける
+                await page.EvalOnSelectorAsync("#talos-dash", "(d) => { d.scrollTop = d.scrollHeight; }");
+                await page.WaitForTimeoutAsync(100);
+                await page.ScreenshotAsync(new() { Path = E2E.Out($"talos-{w}-logs.png") });
+                await page.EvalOnSelectorAsync("#talos-dash", "(d) => { d.scrollTop = 0; }");
+            }
+        }
+        await page.SetViewportSizeAsync(1100, 760);
 
         // 電源の操作: バーにシャットダウンと再起動。AMT と同じ 2 回押しで確定する
         var talosPower = await page.EvalOnSelectorAllAsync<string[]>("#talos-actions button", "(bs) => bs.map((b) => `${b.textContent}(${b.title})`)");
