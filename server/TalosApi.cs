@@ -71,6 +71,7 @@ internal sealed class TalosClient : ITalosMachine
     {
         _node = o.Node;
         _owned = owned;
+        // endpoints は 1 つ以上(Config が空を断る)
         var endpoints = o.Endpoints;
         _base = new Uri($"http://{(endpoints[0].Contains(':') ? $"[{endpoints[0]}]" : endpoints[0])}:{Target.TalosApi}/");
         _http = new HttpMessageInvoker(new SocketsHttpHandler
@@ -89,7 +90,8 @@ internal sealed class TalosClient : ITalosMachine
                 foreach (var e in endpoints)
                 {
                     try { return await connect(e, Target.TalosApi, ct); }
-                    catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException) { last = ex; }
+                    // 届かない・TLS で断った(OpenSSL は TalosTlsException、SslStream は AuthenticationException)なら次の入口へ。どの入口も同じ CA で確かめる
+                    catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException) { last = ex; }
                 }
                 throw last!;
             },

@@ -172,6 +172,29 @@ public class TalosApiTests
     static async Task Write(HttpResponse res, byte[] message) => await res.Body.WriteAsync(Frame(message));
 
     [Test]
+    public async Task 入口が断れば次の入口につなぐ()
+    {
+        await using var fake = await FakeTalos.Start(async (_, _, res) =>
+        {
+            await Write(res, new ProtoWriter().Message(1, m => m.String(2, "z")).ToArray());
+            return 0;
+        });
+        var tried = new List<string>();
+        using var c = new TalosClient(new TalosOptions("t", "10.0.0.2", ["a", "b", "c"]), async (host, _, ct) =>
+        {
+            tried.Add(host);
+            // SslStream の断り方と、OpenSSL の断り方
+            if (host == "a") throw new System.Security.Authentication.AuthenticationException("bad cert");
+            if (host == "b") throw new TalosTlsException("相手の証明書: x");
+            var s = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            await s.ConnectAsync(IPAddress.Loopback, fake.Port, ct);
+            return new NetworkStream(s, ownsSocket: true);
+        });
+        await Assert.That(await c.Hostname(default)).IsEqualTo("z");
+        await Assert.That(tried).IsEquivalentTo(["a", "b", "c"]);
+    }
+
+    [Test]
     public async Task 返事を読んで型にする()
     {
         await using var fake = await FakeTalos.Start(async (method, _, res) =>
