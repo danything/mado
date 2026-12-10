@@ -26,13 +26,26 @@ internal sealed class TalosCredentials : IDisposable
     /// <summary>鍵の DER。Dispose で 0 にする</summary>
     public byte[] Key { get; }
 
-    public TalosCredentials(string ca, string crt, string keyPem)
+    /// <summary>keyPem は文字列にしない(呼ぶ側が 0 で消せるように)。中身の base64 も文字列を通さずに外す</summary>
+    public TalosCredentials(string ca, string crt, ReadOnlySpan<char> keyPem)
     {
         Ca = ca;
         Crt = crt;
         var found = PemEncoding.Find(keyPem);
         KeyLabel = keyPem[found.Label].ToString();
-        Key = Convert.FromBase64String(keyPem[found.Base64Data].ToString());
+        var b64 = keyPem[found.Base64Data];
+        var buf = new byte[found.DecodedDataLength];
+        if (!Convert.TryFromBase64Chars(b64, buf, out var n))
+        {
+            CryptographicOperations.ZeroMemory(buf);
+            throw new FormatException("key の base64 が壊れている");
+        }
+        if (n == buf.Length) Key = buf;
+        else
+        {
+            Key = buf[..n];
+            CryptographicOperations.ZeroMemory(buf);
+        }
     }
 
     public void Dispose() => CryptographicOperations.ZeroMemory(Key);
@@ -74,6 +87,13 @@ internal abstract class TalosTls : IDisposable
     public abstract Task<Stream> HandshakeAsync(Stream inner, string host, CancellationToken ct);
 
     public abstract void Dispose();
+
+    /// <summary>
+    /// IP のアドレスか(IPv6 か、点が 3 つの IPv4)。IPAddress.TryParse は "10.1" も通すが、OpenSSL の set1_ip_asc は通さないので名前として確かめる
+    /// </summary>
+    internal static bool IsAddress(string host) =>
+        IPAddress.TryParse(host, out var ip)
+        && (ip.AddressFamily == AddressFamily.InterNetworkV6 || host.Count(c => c == '.') == 3);
 }
 
 /// <summary>Windows など。SslStream で、ECDSA と RSA の鍵だけ</summary>
@@ -87,25 +107,76 @@ internal sealed class ManagedTls : TalosTls
     {
         if (cred.KeyLabel is not ("EC PRIVATE KEY" or "RSA PRIVATE KEY" or "PRIVATE KEY"))
             throw new TalosException("key not supported", $"{cred.KeyLabel} の鍵はこの OS では使えない(Linux で動かす)");
-        var keyPem = PemEncoding.WriteString(cred.KeyLabel, cred.Key);
+        X509Certificate2? cert = null;
         try
         {
-            var loaded = X509Certificate2.CreateFromPem(cred.Crt, keyPem);
+            // 鍵は DER から直接読む(PEM の文字列を作らない)
+            using (var pub = X509Certificate2.CreateFromPem(cred.Crt))
+                cert = WithKey(pub, cred);
             if (OperatingSystem.IsWindows())
             {
-                // SChannel は保存していない鍵(PEM から作ったもの)をクライアント証明書に使えないので、PKCS#12 を通して持ち直す
-                using (loaded) _cert = X509CertificateLoader.LoadPkcs12(loaded.Export(X509ContentType.Pkcs12), null);
+                // SChannel は保存していない鍵をクライアント証明書に使えない(EphemeralKeySet も使えない)ので、PKCS#12 を通して持ち直す。
+                // このとき Windows は鍵をキーコンテナに置き、Dispose で消す
+                var pfx = cert.Export(X509ContentType.Pkcs12);
+                try
+                {
+                    var loaded = X509CertificateLoader.LoadPkcs12(pfx, null);
+                    cert.Dispose();
+                    cert = loaded;
+                }
+                finally { CryptographicOperations.ZeroMemory(pfx); }
             }
-            else _cert = loaded;
             _ca = [];
             _ca.ImportFromPem(cred.Ca);
+            _context = SslStreamCertificateContext.Create(cert, null, offline: true);
+            _cert = cert;
         }
         catch (Exception e) when (e is CryptographicException or ArgumentException)
         {
+            cert?.Dispose();
             // .NET の言う理由に鍵は入らない
-            throw new TalosException(e.Message.Contains("algorithm", StringComparison.OrdinalIgnoreCase) ? "key not supported" : "talosconfig unreadable", e.Message);
+            throw new TalosException("talosconfig unreadable", e.Message);
         }
-        _context = SslStreamCertificateContext.Create(_cert, null, offline: true);
+        catch
+        {
+            cert?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>証明書に鍵を付ける。ECDSA か RSA でなければ key not supported</summary>
+    static X509Certificate2 WithKey(X509Certificate2 pub, TalosCredentials cred)
+    {
+        switch (cred.KeyLabel)
+        {
+            case "EC PRIVATE KEY":
+            {
+                using var ec = ECDsa.Create();
+                ec.ImportECPrivateKey(cred.Key, out _);
+                return pub.CopyWithPrivateKey(ec);
+            }
+            case "RSA PRIVATE KEY":
+            {
+                using var rsa = RSA.Create();
+                rsa.ImportRSAPrivateKey(cred.Key, out _);
+                return pub.CopyWithPrivateKey(rsa);
+            }
+            default:
+            {
+                // PKCS#8。ECDSA か RSA のどちらか(Ed25519 の PKCS#8 はどちらでも読めない)
+                using (var ec = ECDsa.Create())
+                    try
+                    {
+                        ec.ImportPkcs8PrivateKey(cred.Key, out _);
+                        return pub.CopyWithPrivateKey(ec);
+                    }
+                    catch (CryptographicException) { }
+                using var rsa = RSA.Create();
+                try { rsa.ImportPkcs8PrivateKey(cred.Key, out _); }
+                catch (CryptographicException e) { throw new TalosException("key not supported", $"この OS では ECDSA と RSA の鍵だけ使える(Linux で動かす): {e.Message}"); }
+                return pub.CopyWithPrivateKey(rsa);
+            }
+        }
     }
 
     public override async Task<Stream> HandshakeAsync(Stream inner, string host, CancellationToken ct)
@@ -145,7 +216,11 @@ internal sealed class ManagedTls : TalosTls
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         chain.ChainPolicy.CustomTrustStore.AddRange(_ca);
-        return chain.Build(cert as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(cert.GetRawCertData()));
+        // サーバーの証明書であること(apid の証明書は serverAuth)
+        chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+        if (cert is X509Certificate2 c2) return chain.Build(c2);
+        using var copy = X509CertificateLoader.LoadCertificate(cert.GetRawCertData());
+        return chain.Build(copy);
     }
 
     public override void Dispose()
@@ -161,6 +236,8 @@ internal sealed class OpenSslTls : TalosTls
 {
     nint _ctx;
     readonly bool _server;
+    /// <summary>_ctx を読んで SSL を作るところと、放すところを分ける(SSL は SSL_CTX の参照を持つので、作ったあとは放してよい)</summary>
+    readonly Lock _ctxGate = new();
 
     public OpenSslTls(TalosCredentials cred) : this(cred, server: false) { }
 
@@ -172,7 +249,7 @@ internal sealed class OpenSslTls : TalosTls
         if (_ctx == 0) throw OpenSsl.Error("SSL_CTX_new");
         try
         {
-            OpenSsl.SSL_CTX_ctrl(_ctx, OpenSsl.SSL_CTRL_SET_MIN_PROTO_VERSION, OpenSsl.TLS1_2_VERSION, 0);
+            if (OpenSsl.SSL_CTX_ctrl(_ctx, OpenSsl.SSL_CTRL_SET_MIN_PROTO_VERSION, OpenSsl.TLS1_2_VERSION, 0) != 1) throw OpenSsl.Error("SSL_CTX_set_min_proto_version");
             var certs = Certificates(cred.Crt);
             if (certs.Count == 0) throw new TalosException("talosconfig unreadable", "crt に証明書が無い");
             UseCertificate(certs);
@@ -277,8 +354,12 @@ internal sealed class OpenSslTls : TalosTls
 
     unsafe nint NewSsl(string host)
     {
-        ObjectDisposedException.ThrowIf(_ctx == 0, this);
-        var ssl = OpenSsl.SSL_new(_ctx);
+        nint ssl;
+        lock (_ctxGate)
+        {
+            ObjectDisposedException.ThrowIf(_ctx == 0, this);
+            ssl = OpenSsl.SSL_new(_ctx);
+        }
         if (ssl == 0) throw OpenSsl.Error("SSL_new");
         try
         {
@@ -289,14 +370,14 @@ internal sealed class OpenSslTls : TalosTls
                 var name = Encoding.ASCII.GetBytes(host + "\0");
                 fixed (byte* p = name)
                 {
-                    if (IPAddress.TryParse(host, out _))
+                    if (IsAddress(host))
                     {
                         if (OpenSsl.X509_VERIFY_PARAM_set1_ip_asc(param, p) != 1) throw OpenSsl.Error("X509_VERIFY_PARAM_set1_ip_asc");
                     }
                     else
                     {
                         if (OpenSsl.X509_VERIFY_PARAM_set1_host(param, p, (nuint)(name.Length - 1)) != 1) throw OpenSsl.Error("X509_VERIFY_PARAM_set1_host");
-                        OpenSsl.SSL_ctrl(ssl, OpenSsl.SSL_CTRL_SET_TLSEXT_HOSTNAME, OpenSsl.TLSEXT_NAMETYPE_host_name, (nint)p);
+                        if (OpenSsl.SSL_ctrl(ssl, OpenSsl.SSL_CTRL_SET_TLSEXT_HOSTNAME, OpenSsl.TLSEXT_NAMETYPE_host_name, (nint)p) != 1) throw OpenSsl.Error("SSL_set_tlsext_host_name");
                     }
                 }
             }
@@ -322,16 +403,21 @@ internal sealed class OpenSslTls : TalosTls
 
     public override void Dispose()
     {
-        if (_ctx == 0) return;
-        OpenSsl.SSL_CTX_free(_ctx);
-        _ctx = 0;
+        lock (_ctxGate)
+        {
+            if (_ctx == 0) return;
+            OpenSsl.SSL_CTX_free(_ctx);
+            _ctx = 0;
+        }
     }
 }
 
 /// <summary>
 /// OpenSSL の SSL を、メモリの BIO 2 つで非同期の流れにしたもの。暗号化したバイトは inner(TCP)と行き来する。
 /// SSL は同時に触れないので、OpenSSL を呼ぶところは _gate で囲む(inner の読み書きの間は持たない)。
-/// 書き出しは _send で 1 つずつにし、BIO から出した順に inner に書く(読む側が出したもの、TLS 1.3 の KeyUpdate の返事なども同じ口から)
+/// 書き出しは _send で 1 つずつにし、BIO から出した順に inner に書く(読む側が出したもの、TLS 1.3 の KeyUpdate の返事なども同じ口から)。
+/// 読む側は _send を待たない: 書く側が書いている間は、書く側が終わったあとに出す(Kick)。
+/// BIO から出した暗号のバイトは、取り消されても必ず inner に書く(途中で捨てると TLS の連番がずれ、その接続は使えなくなる)
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
@@ -345,29 +431,33 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
     {
         while (true)
         {
-            var (r, err) = Step();
-            await SendPendingAsync(ct);
+            var (r, err, failure) = Step();
+            // 握手の間はほかに書く人がいない。断るときの alert も送る
+            await SendPendingAsync();
             if (r == 1) return;
             if (err == OpenSsl.SSL_ERROR_WANT_READ)
             {
                 if (!await FillAsync(ct)) throw new TalosTlsException("握手の途中で相手が切った");
                 continue;
             }
-            throw Failure("握手", err);
+            throw failure!;
         }
     }
 
     nint Ssl => _ssl != 0 ? _ssl : throw new ObjectDisposedException(nameof(OpenSslStream));
 
-    // OpenSSL を呼ぶところは同期のメソッドに分ける(await をまたいでポインタや lock を持たない)
+    // OpenSSL を呼ぶところは同期のメソッドに分ける(await をまたいでポインタや lock を持たない)。
+    // 失敗の理由(OpenSSL の失敗の列はスレッドごと)は、失敗したその場で _gate の中で読む
 
-    (int Result, int Error) Step()
+    (int Result, int Error, TalosTlsException? Failure) Step()
     {
         lock (_gate)
         {
             OpenSsl.ERR_clear_error();
             var r = OpenSsl.SSL_do_handshake(Ssl);
-            return (r, r == 1 ? 0 : OpenSsl.SSL_get_error(Ssl, r));
+            if (r == 1) return (r, 0, null);
+            var err = OpenSsl.SSL_get_error(Ssl, r);
+            return (r, err, err == OpenSsl.SSL_ERROR_WANT_READ ? null : FailureLocked("握手", err));
         }
     }
 
@@ -378,7 +468,7 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
                 if (OpenSsl.BIO_write(OpenSsl.SSL_get_rbio(Ssl), p, n) != n) throw OpenSsl.Error("BIO_write");
     }
 
-    unsafe (int Result, int Error, bool Pending) Decrypt(Memory<byte> buffer)
+    unsafe (int Result, int Error, TalosTlsException? Failure) Decrypt(Memory<byte> buffer)
     {
         lock (_gate)
         {
@@ -386,8 +476,9 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
             int r;
             using (var pin = buffer.Pin())
                 r = OpenSsl.SSL_read(Ssl, (byte*)pin.Pointer, buffer.Length);
-            var err = r > 0 ? 0 : OpenSsl.SSL_get_error(Ssl, r);
-            return (r, err, OpenSsl.BIO_ctrl(OpenSsl.SSL_get_wbio(Ssl), OpenSsl.BIO_CTRL_PENDING, 0, 0) > 0);
+            if (r > 0) return (r, 0, null);
+            var err = OpenSsl.SSL_get_error(Ssl, r);
+            return (r, err, err is OpenSsl.SSL_ERROR_WANT_READ or OpenSsl.SSL_ERROR_ZERO_RETURN ? null : FailureLocked("読み込み", err));
         }
     }
 
@@ -400,25 +491,27 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
             int r;
             using (var pin = buffer.Pin())
                 r = OpenSsl.SSL_write(Ssl, (byte*)pin.Pointer, Math.Min(buffer.Length, 16 * 1024));
-            if (r <= 0) throw Failure("書き込み", OpenSsl.SSL_get_error(Ssl, r));
+            if (r <= 0) throw FailureLocked("書き込み", OpenSsl.SSL_get_error(Ssl, r));
             return (r, DrainLocked());
         }
     }
 
     byte[] Drain()
     {
-        lock (_gate) return DrainLocked();
+        lock (_gate) return _ssl == 0 ? [] : DrainLocked();
     }
 
-    /// <summary>失敗の理由。証明書を確かめられなかったときは、その理由(期限切れ・知らない CA・名前が違うなど)</summary>
-    TalosTlsException Failure(string what, int err)
+    bool HasPending()
     {
-        string? verify = null;
-        lock (_gate)
-            if (_ssl != 0 && OpenSsl.SSL_get_verify_result(_ssl) is var v and not 0)
-                verify = Marshal.PtrToStringUTF8(OpenSsl.X509_verify_cert_error_string(v));
+        lock (_gate) return _ssl != 0 && OpenSsl.BIO_ctrl(OpenSsl.SSL_get_wbio(_ssl), OpenSsl.BIO_CTRL_PENDING, 0, 0) > 0;
+    }
+
+    /// <summary>失敗の理由(_gate の中で、失敗したすぐあとに呼ぶ)。証明書を確かめられなかったときは、その理由(期限切れ・知らない CA・名前が違うなど)</summary>
+    TalosTlsException FailureLocked(string what, int err)
+    {
+        var v = OpenSsl.SSL_get_verify_result(Ssl);
         var detail = OpenSsl.Error($"{what} (SSL_get_error {err})").Message;
-        return new TalosTlsException(verify is null ? detail : $"相手の証明書: {verify}");
+        return new TalosTlsException(v != 0 ? $"相手の証明書: {Marshal.PtrToStringUTF8(OpenSsl.X509_verify_cert_error_string(v))}" : detail);
     }
 
     /// <summary>inner から読んで、読む側の BIO に入れる。相手が切ったら false</summary>
@@ -442,15 +535,31 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
         return b;
     }
 
-    async Task SendPendingAsync(CancellationToken ct)
+    /// <summary>溜まったものを待って書く(握手の間だけ使う)</summary>
+    async Task SendPendingAsync()
     {
-        await _send.WaitAsync(ct);
+        await _send.WaitAsync(CancellationToken.None);
         try
         {
             var b = Drain();
-            if (b.Length > 0) await inner.WriteAsync(b, ct);
+            if (b.Length > 0) await inner.WriteAsync(b, CancellationToken.None);
         }
         finally { _send.Release(); }
+        await KickAsync();
+    }
+
+    /// <summary>溜まったものがあり、ほかに書く人がいなければ書く。書く人がいれば、その人が終わったあとに出す</summary>
+    async Task KickAsync()
+    {
+        while (HasPending() && _send.Wait(0))
+        {
+            try
+            {
+                var b = Drain();
+                if (b.Length > 0) await inner.WriteAsync(b, CancellationToken.None);
+            }
+            finally { _send.Release(); }
+        }
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
@@ -458,8 +567,8 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
         if (buffer.Length == 0) return 0;
         while (true)
         {
-            var (r, err, pending) = Decrypt(buffer);
-            if (pending) await SendPendingAsync(ct);
+            var (r, err, failure) = Decrypt(buffer);
+            await KickAsync();
             if (r > 0) return r;
             if (err == OpenSsl.SSL_ERROR_ZERO_RETURN) return 0;
             if (err == OpenSsl.SSL_ERROR_WANT_READ)
@@ -468,7 +577,7 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
                 if (!await FillAsync(ct)) return 0;
                 continue;
             }
-            throw Failure("読み込み", err);
+            throw failure!;
         }
     }
 
@@ -482,10 +591,12 @@ internal sealed class OpenSslStream(Stream inner, nint ssl) : Stream
             {
                 var (written, b) = Encrypt(buffer[done..]);
                 done += written;
-                if (b.Length > 0) await inner.WriteAsync(b, ct);
+                if (b.Length > 0) await inner.WriteAsync(b, CancellationToken.None);
             }
         }
         finally { _send.Release(); }
+        // 書いている間に読む側が出したもの
+        await KickAsync();
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>

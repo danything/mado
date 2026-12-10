@@ -33,7 +33,7 @@ internal sealed class TalosException(string reason, string? detail = null) : Exc
 /// <summary>
 /// talosconfig を開く。Windows では DPAPI で保護したもので、鍵は LocalMachine の範囲で保護してあり、
 /// ファイルの ACL(SYSTEM と Administrators だけ)で読める人を絞る。ほか(Linux のコンテナ)では平文のファイル(Kubernetes の Secret を読み取りだけで置いたもの)。
-/// どちらも中身はメモリにだけ置き、ディスクには書かない
+/// どちらも mado は中身をディスクに書かない(Windows では SChannel のために、鍵だけ Windows のキーコンテナに置き、閉じるときに消す。TalosTls.cs の ManagedTls)
 /// </summary>
 internal static partial class TalosSecret
 {
@@ -47,33 +47,78 @@ internal static partial class TalosSecret
     }
 
     /// <summary>
-    /// 使う context(先頭の `context:`)の段の始まり。段は contexts: の下だけで探す(ca や crt のような名前の context でも、ほかの項目に当たらない)。
-    /// その名前の段が見つからなければ 0(最初の段の項目を読む)
+    /// 使う context(先頭の `context:`)の段 [Start, End)。段は contexts: の下だけで探し(ca や crt のような名前の context でも、ほかの項目に当たらない)、
+    /// その段より字下げの浅い行で終わる(次の context の項目を拾わない)。その名前の段が見つからなければ全体(最初の段の項目を読む)
     /// </summary>
-    static int SectionStart(string text) =>
-        CurrentRe().Match(text) is { Success: true } cur
-        && ContextsRe().Match(text) is { Success: true } contexts
-        && new Regex($@"(?m)^\s+{Regex.Escape(cur.Groups[1].Value)}:\s*$").Match(text, contexts.Index + contexts.Length) is { Success: true } section
-            ? section.Index + section.Length
-            : 0;
-
-    /// <summary>段の中の項目(ca・crt・key。値は PEM の base64)を PEM にして返す。無ければ null</summary>
-    static string? Item(string text, int start, string name)
+    static (int Start, int End) Section(ReadOnlySpan<char> text)
     {
-        var m = new Regex($@"(?m)^\s*{name}:\s*[""']?([A-Za-z0-9+/=]+)[""']?\s*$").Match(text, start);
-        if (!m.Success) return null;
-        try { return Encoding.ASCII.GetString(Convert.FromBase64String(m.Groups[1].Value)); }
-        catch (FormatException) { return null; }
+        string? current = null;
+        foreach (var m in CurrentRe().EnumerateMatches(text))
+        {
+            // context: <名前>(引用符があれば外す)。名前は秘密でない
+            current = text.Slice(m.Index, m.Length)["context:".Length..].Trim().Trim("\"'").ToString();
+            break;
+        }
+        var contexts = -1;
+        foreach (var m in ContextsRe().EnumerateMatches(text))
+        {
+            contexts = m.Index + m.Length;
+            break;
+        }
+        if (current is null || contexts < 0) return (0, text.Length);
+        foreach (var m in new Regex($@"(?m)^[ \t]+{Regex.Escape(current)}:[ \t]*\r?$").EnumerateMatches(text, contexts))
+        {
+            var header = text.Slice(m.Index, m.Length);
+            var indent = header.Length - header.TrimStart(" \t").Length;
+            var start = m.Index + m.Length;
+            for (var pos = start; pos < text.Length;)
+            {
+                var nl = text[pos..].IndexOf('\n');
+                var end = nl < 0 ? text.Length : pos + nl;
+                var line = text[pos..end].TrimEnd('\r');
+                if (!line.IsWhiteSpace() && line.Length - line.TrimStart(" \t").Length <= indent) return (start, pos);
+                pos = end + 1;
+            }
+            return (start, text.Length);
+        }
+        return (0, text.Length);
+    }
+
+    /// <summary>段の中の項目(ca・crt・key。値は PEM の base64)を外した PEM のバイト。無ければ null。文字列にはしない(key のため)</summary>
+    static byte[]? Item(ReadOnlySpan<char> section, string name)
+    {
+        foreach (var m in new Regex($@"(?m)^[ \t]*{name}:[ \t]*[""']?[A-Za-z0-9+/=]+[""']?[ \t]*\r?$").EnumerateMatches(section))
+        {
+            var value = section.Slice(m.Index, m.Length).TrimStart(" \t")[(name.Length + 1)..].Trim(" \t\r\"'");
+            var buf = new byte[value.Length / 4 * 3 + 3];
+            try
+            {
+                if (!Convert.TryFromBase64Chars(value, buf, out var n)) return null;
+                return buf[..n];
+            }
+            finally { CryptographicOperations.ZeroMemory(buf); }
+        }
+        return null;
+    }
+
+    /// <summary>talosconfig を文字にして渡し、終わったら 0 で消す(文字列にしない)</summary>
+    static T WithText<T>(ReadOnlySpan<byte> talosconfig, Func<char[], int, T> use)
+    {
+        var chars = new char[Encoding.UTF8.GetCharCount(talosconfig)];
+        try { return use(chars, Encoding.UTF8.GetChars(talosconfig, chars)); }
+        finally { Array.Clear(chars); }
     }
 
     /// <summary>
     /// talosconfig のクライアント証明書の期限。使う context の crt を読み、その名前の段が見つからなければ最初の crt。
     /// talosctl config new が書くのは context が 1 つの形。読めなければ null
     /// </summary>
-    public static DateTimeOffset? NotAfter(ReadOnlySpan<byte> talosconfig)
+    public static DateTimeOffset? NotAfter(ReadOnlySpan<byte> talosconfig) => WithText<DateTimeOffset?>(talosconfig, (chars, n) =>
     {
-        var text = Encoding.UTF8.GetString(talosconfig);
-        if (Item(text, SectionStart(text), "crt") is not { } pem) return null;
+        var text = chars.AsSpan(0, n);
+        var (start, end) = Section(text);
+        if (Item(text[start..end], "crt") is not { } bytes) return null;
+        var pem = Encoding.ASCII.GetString(bytes);
         try
         {
             var found = PemEncoding.Find(pem);
@@ -82,22 +127,33 @@ internal static partial class TalosSecret
             return new DateTimeOffset(cert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
         }
         catch (Exception e) when (e is FormatException or ArgumentException or CryptographicException) { return null; }
-    }
+    });
 
     /// <summary>Talos API につなぐ鍵(使う context の ca・crt・key)。そろっていなければ TalosException("talosconfig unreadable")</summary>
-    public static TalosCredentials Credentials(ReadOnlySpan<byte> talosconfig)
+    public static TalosCredentials Credentials(ReadOnlySpan<byte> talosconfig) => WithText(talosconfig, (chars, n) =>
     {
-        var text = Encoding.UTF8.GetString(talosconfig);
-        var start = SectionStart(text);
-        var ca = Item(text, start, "ca");
-        var crt = Item(text, start, "crt");
-        var key = Item(text, start, "key");
-        if (ca is null || crt is null || key is null)
-            throw new TalosException("talosconfig unreadable",
-                string.Join('・', new[] { ("ca", ca), ("crt", crt), ("key", key) }.Where(x => x.Item2 is null).Select(x => x.Item1)) + " が読めない");
-        try { return new TalosCredentials(ca, crt, key); }
-        catch (Exception e) when (e is ArgumentException or FormatException) { throw new TalosException("talosconfig unreadable", "key が PEM でない"); }
-    }
+        var text = chars.AsSpan(0, n);
+        var (start, end) = Section(text);
+        var section = text[start..end];
+        var ca = Item(section, "ca");
+        var crt = Item(section, "crt");
+        var key = Item(section, "key");
+        var keyChars = key is null ? null : new char[key.Length];
+        try
+        {
+            if (ca is null || crt is null || key is null)
+                throw new TalosException("talosconfig unreadable",
+                    string.Join('・', new[] { ("ca", ca), ("crt", crt), ("key", key) }.Where(x => x.Item2 is null).Select(x => x.Item1)) + " が読めない");
+            Encoding.ASCII.GetChars(key, keyChars);
+            try { return new TalosCredentials(Encoding.ASCII.GetString(ca), Encoding.ASCII.GetString(crt), keyChars); }
+            catch (Exception e) when (e is ArgumentException or FormatException) { throw new TalosException("talosconfig unreadable", "key が PEM でない"); }
+        }
+        finally
+        {
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+            if (keyChars is not null) Array.Clear(keyChars);
+        }
+    });
 
     // ファイルが変わったとき(鍵を作り直したとき)だけ読み直す
     static readonly Lock Gate = new();
@@ -281,10 +337,13 @@ internal sealed class TalosLines
 {
     const int MaxLine = 8 * 1024;
     readonly StringBuilder _carry = new();
+    // 塊の境目で切れた UTF-8 の文字を次の塊とつなぐ
+    readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
 
     public string[] Push(byte[] chunk, bool whole = false)
     {
-        _carry.Append(Encoding.UTF8.GetString(chunk));
+        var chars = new char[_utf8.GetCharCount(chunk, flush: whole)];
+        _carry.Append(chars, 0, _utf8.GetChars(chunk, chars, flush: whole));
         if (whole && (_carry.Length == 0 || _carry[^1] != '\n')) _carry.Append('\n');
         var text = _carry.ToString();
         var last = text.LastIndexOf('\n');
@@ -449,8 +508,9 @@ internal static class TalosRelay
             // ブラウザからは閉じるほかに送るものは無い。届いたものは読み捨てる
             while (await Receive(ws, buf, ct) is { Count: >= 0 }) { }
         }, CancellationToken.None);
-        // ブラウザが閉じるか、送れなくなったら終わり。poll とログは止められるまで続く
-        await Task.WhenAny(up, sender);
+        // ブラウザが閉じるか、送れなくなったら終わり。poll とログは止められるまで続く(思わぬ失敗で止まったら、それも終わり)
+        var first = await Task.WhenAny(up, sender, poll, kernel, machined);
+        if (first.IsFaulted && first != up && first != sender) log($"talos: 読むのが止まった ({first.Exception?.InnerException?.Message})");
         await stop.CancelAsync();
         await CloseOutput(ws, "");
         foreach (var t in new[] { sender, poll, kernel, machined })

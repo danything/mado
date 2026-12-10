@@ -526,8 +526,32 @@ public class TalosApiTests
         var e = Assert.Throws<TalosException>(() => TalosSecret.Credentials("context: z\ncontexts:\n    z:\n        ca: eA==\n"u8));
         await Assert.That(e.Reason).IsEqualTo("talosconfig unreadable");
         await Assert.That(e.Detail).IsEqualTo("crt・key が読めない");
+        // 使う context に無い項目を、次の context から拾わない(CRLF でも同じ)
+        var split = Encoding.UTF8.GetBytes($"context: z\r\ncontexts:\r\n    z:\r\n        ca: {B64("x")}\r\n    y:\r\n        crt: {B64("y")}\r\n        key: {B64("k")}\r\n");
+        var e2 = Assert.Throws<TalosException>(() => TalosSecret.Credentials(split));
+        await Assert.That(e2.Detail).IsEqualTo("crt・key が読めない");
     }
 
+
+    [Test]
+    public async Task 壊れた番号と大きすぎる値は失敗にする()
+    {
+        // key が 2^32 を超える(切り詰めると番号 1 に化ける)
+        byte[] big = [0x8a, 0x80, 0x80, 0x80, 0x10, 0x00];
+        await Assert.That(() => TalosProto.Hostname(big)).Throws<TalosApiException>();
+        // MemoryResponse{ messages: [ Memory{ meminfo: { memtotal: 2^63 } } ] }。kB を B にするとあふれる
+        var mem = new ProtoWriter().Message(1, m => m.Message(2, mi => mi.Varint(1, 1UL << 63))).ToArray();
+        await Assert.That(() => TalosProto.Memory(mem)).Throws<TalosApiException>();
+    }
+
+    [Test]
+    [Arguments("10.0.0.2", true)]
+    [Arguments("fd00::2", true)]
+    [Arguments("10.1", false)]
+    [Arguments("1", false)]
+    [Arguments("z440.local", false)]
+    public async Task アドレスか名前かを分ける(string host, bool address) =>
+        await Assert.That(TalosTls.IsAddress(host)).IsEqualTo(address);
     [Test]
     public async Task 開けない_talosconfig_は理由を返す()
     {

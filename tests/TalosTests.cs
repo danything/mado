@@ -243,6 +243,11 @@ public class TalosTests
         await Assert.That(l.Push("a\nb"u8.ToArray())).IsEquivalentTo(["a"]);
         await Assert.That(l.Push("c\r\n\n  \nd\n"u8.ToArray())).IsEquivalentTo(["bc", "d"]);
         await Assert.That(l.Push(Encoding.UTF8.GetBytes(new string('x', 9000)))).IsEquivalentTo([new string('x', 8192)]);
+        // 塊の境目で切れた UTF-8 の文字(「あ」は 3 バイト)
+        var u = new TalosLines();
+        var a = Encoding.UTF8.GetBytes("あ\n");
+        await Assert.That(u.Push(a[..1])).IsEmpty();
+        await Assert.That(u.Push(a[1..])).IsEquivalentTo(["あ"]);
         // Dmesg は 1 行ずつ改行なしで来る
         await Assert.That(new TalosLines().Push("kern: a"u8.ToArray(), whole: true)).IsEquivalentTo(["kern: a"]);
     }

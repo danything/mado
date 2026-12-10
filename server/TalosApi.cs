@@ -57,6 +57,8 @@ internal sealed class TalosClient : ITalosMachine
     /// <summary>1 つのメッセージの大きさの上限(Processes でも数十 KB)</summary>
     const int MaxMessage = 16 * 1024 * 1024;
     const string Service = "/machine.MachineService/";
+    /// <summary>入口 1 つにつなぐ(TCP と TLS の握手)期限</summary>
+    static readonly TimeSpan EndpointTimeout = TimeSpan.FromSeconds(10);
 
     readonly HttpMessageInvoker _http;
     readonly Uri _base;
@@ -79,7 +81,8 @@ internal sealed class TalosClient : ITalosMachine
             UseProxy = false,
             AllowAutoRedirect = false,
             UseCookies = false,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
+            // つなぐ期限は入口ごと(下の ConnectCallback)。1 つ目が黙っても 2 つ目を試す
+            ConnectTimeout = Timeout.InfiniteTimeSpan,
             // ノードが止まったら早く気づく(HTTP/2 の PING)
             KeepAlivePingDelay = TimeSpan.FromSeconds(15),
             KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
@@ -89,7 +92,10 @@ internal sealed class TalosClient : ITalosMachine
                 Exception? last = null;
                 foreach (var e in endpoints)
                 {
-                    try { return await connect(e, Target.TalosApi, ct); }
+                    using var each = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    each.CancelAfter(EndpointTimeout);
+                    try { return await connect(e, Target.TalosApi, each.Token); }
+                    catch (OperationCanceledException ex) when (!ct.IsCancellationRequested) { last = new TimeoutException($"{e}:{Target.TalosApi} に {EndpointTimeout.TotalSeconds} 秒でつながらない", ex); }
                     // 届かない・TLS で断った(OpenSSL は TalosTlsException、SslStream は AuthenticationException)なら次の入口へ。どの入口も同じ CA で確かめる
                     catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException) { last = ex; }
                 }
@@ -340,8 +346,10 @@ internal static class TalosProto
             while (m.Next(out var f, out var w))
             {
                 if (w != ProtoReader.VarintType) { m.Skip(w); continue; }
-                // /proc/meminfo と同じ kB
-                var v = m.Varint() * 1024;
+                // /proc/meminfo と同じ kB。あふれるような値は壊れた返事
+                var raw = m.Varint();
+                if (raw > ulong.MaxValue / 1024) throw new TalosApiException(13, "Memory: 値が大きすぎる");
+                var v = raw * 1024;
                 switch (f)
                 {
                     case Fields.MemInfo.memtotal: total = v; break;
@@ -511,9 +519,11 @@ internal ref struct ProtoReader(ReadOnlySpan<byte> data)
     {
         if (_pos >= _data.Length) { field = wire = 0; return false; }
         var key = Varint();
+        // 番号は 29 ビットまで(大きすぎる key を切り詰めて既知の番号に化けさせない)
+        if (key > uint.MaxValue || (key >> 3) == 0 || (key >> 3) > 0x1FFFFFFF) throw Bad();
         field = (int)(key >> 3);
         wire = (int)(key & 7);
-        if (field == 0) throw Bad();
+
         return true;
     }
 

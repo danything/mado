@@ -72,7 +72,7 @@ v0.13 では AMT の先の中に `"talos": { … }` を書いていた。今の 
 - mTLS: Talos 1.15 より前に作ったクラスタの鍵は **Ed25519** で、.NET の `SslStream` は Ed25519 の鍵を扱えない(.NET 11 でも `X509Certificate2` に付けられない。dotnet/runtime#63174)。そこで Linux では OpenSSL(libssl。.NET 自身も Linux の TLS に使っていて、chiseled のイメージにも入っている)を `LibraryImport` で直接呼び、メモリの BIO で非同期の流れにする。
   Windows では `SslStream`(SChannel)で、ECDSA(Talos 1.15 からの形)と RSA の鍵だけ扱える。Ed25519 の鍵なら `key not supported` で閉じる
 - 信じるのは talosconfig の `ca` だけ(OS の信じる CA は使わない)。相手の証明書のアドレス(IP の SAN)か名前も確かめる。TLS 1.2 以上、ALPN は `h2`
-- 鍵は TLS の道具(OpenSSL の `SSL_CTX`、Windows は `X509Certificate2`)にだけ残し、読んだ talosconfig と鍵の DER は 0 で消す。開くたびにファイルを読むので、作り直しても mado の再起動は要らない
+- 鍵は TLS の道具(OpenSSL の `SSL_CTX`、Windows は `X509Certificate2`)にだけ残し、読んだ talosconfig と鍵は文字列にせず、使ったら 0 で消す。開くたびにファイルを読むので、作り直しても mado の再起動は要らない
 
 ## 鍵の扱い
 
@@ -97,7 +97,7 @@ talosconfig は Windows の DPAPI で保護した形(`talosconfig.dpapi`)で `C:
 
 - 保護の範囲は **LocalMachine**(サービスは LocalSystem で動くので)。LocalMachine はその PC のどのアカウントでも開けるので、**誰が読めるかはファイルの ACL で絞る**(`C:\ProgramData\mado` は SYSTEM と Administrators だけ)
 - DPAPI が守るのは、ファイルだけが外に出たとき(バックアップや、ディスクを別の PC で読まれたとき)。その PC の管理者からは守れない
-- mado は復号した中身をメモリにだけ置き、ディスクには書かない(v0.18 までは talosctl に名前付きパイプで渡していた。今は mado が自分で話すので要らない)
+- mado は復号した talosconfig をディスクに書かない(v0.18 までは talosctl に名前付きパイプで渡していた)。ただし SChannel は保存していない鍵をクライアント証明書に使えないので、つないでいる間は鍵だけ Windows のキーコンテナ(CNG)に置き、閉じるときに消す。mado が落ちると残ることがある
 - Windows の mado は Ed25519 の鍵を扱えない(上の「Talos API の話し方」)。Talos 1.15 より前に作ったクラスタでは、Linux のコンテナの mado を使う
 
 ## 期限が切れたとき・切れそうなとき
