@@ -160,11 +160,13 @@ public class TalosTests
         public readonly System.Threading.Channels.Channel<byte[]> Kernel = System.Threading.Channels.Channel.CreateUnbounded<byte[]>();
         public readonly System.Threading.Channels.Channel<byte[]> Machined = System.Threading.Channels.Channel.CreateUnbounded<byte[]>();
         public bool Disposed;
+        /// <summary>Version が Task を返さずに投げる(思わぬ失敗)</summary>
+        public bool Broken;
         public int Shutdowns, Reboots;
 
         Task<T> Get<T>(string name, T value) => Fail.Contains(name) ? Task.FromException<T>(Error) : Task.FromResult(value);
 
-        public Task<TalosVersion> Version(CancellationToken ct) => Get("version", new TalosVersion("v1.15.0"));
+        public Task<TalosVersion> Version(CancellationToken ct) => Broken ? throw new InvalidOperationException("broken") : Get("version", new TalosVersion("v1.15.0"));
         public Task<string> Hostname(CancellationToken ct) => Get("hostname", "z440");
         public Task<TalosMemory> Memory(CancellationToken ct) => Get("memory", new TalosMemory(32UL << 30, 1UL << 30, 24UL << 30, 1UL << 20, 4UL << 30));
         public Task<TalosSystemStat> SystemStat(CancellationToken ct) => Get("systemstat", new TalosSystemStat(1_700_000_000, Cpu, 8, 2, 0));
@@ -365,6 +367,20 @@ public class TalosTests
         await Assert.That(error.GetProperty("reason").GetString()).IsEqualTo("unreachable");
         await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
         await run.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test]
+    public async Task 読むのが思わぬ失敗で止まったら閉じる()
+    {
+        var (server, client) = await WebSocketPair();
+        var m = new FakeMachine { Broken = true };
+        var logs = new List<string>();
+        var run = TalosRelay.Run(server, _ => WithTalos, _ => m, s => { lock (logs) logs.Add(s); }, CancellationToken.None, interval: TimeSpan.FromMilliseconds(50));
+        await SendText(client, """{"token":"tok"}""");
+        await ClosedReason(client);
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(logs.Any(l => l.Contains("読むのが止まった (broken)"))).IsTrue();
+        await Assert.That(m.Disposed).IsTrue();
     }
 
     [Test]

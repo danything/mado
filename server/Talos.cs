@@ -514,7 +514,8 @@ internal static class TalosRelay
         await stop.CancelAsync();
         await CloseOutput(ws, "");
         foreach (var t in new[] { sender, poll, kernel, machined })
-            await Quiet(t);
+            // 思わぬ失敗で止まったものは上でログに書いたので、ここでは投げ直さない
+            if (t != first || !t.IsFaulted) await Quiet(t);
         if (await Task.WhenAny(up, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)) != up) ws.Abort();
         await Quiet(up);
     }
