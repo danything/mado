@@ -38,7 +38,7 @@ import { watchStale } from "./stale.ts";
 import { TalosView } from "./talos/view.ts";
 
 /**
- * つなぐ先。rdp は Windows の PC、amt は Intel AMT(電源と SOL)、talos は Talos のダッシュボード(talosctl dashboard)。
+ * つなぐ先。rdp は Windows の PC、amt は Intel AMT(電源と SOL)、talos は Talos のダッシュボード(Talos API を mado が読む)。
  * talos は talos の先だけにある(notAfter は talosconfig の証明書の期限)
  */
 type TargetInfo = {

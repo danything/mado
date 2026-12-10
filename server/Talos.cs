@@ -1,86 +1,39 @@
+using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Threading.Channels;
 
 namespace Mado;
 
 /// <summary>
 /// Talos のダッシュボードの先の設定(mado.json の type が talos の先)。
-/// Talosconfig は talosconfig の場所(os:operator の役割のもの。設定は変えられない)。Windows では DPAPI で保護したもの、Linux では平文のファイル。
-/// Talosctl が無ければ PATH から探す
+/// Talosconfig は talosconfig の場所(os:operator の役割のもの。設定は変えられない)。Windows では DPAPI で保護したもの、Linux では平文のファイル
 /// </summary>
-internal sealed partial record TalosOptions(string Talosconfig, string Node, IReadOnlyList<string> Endpoints, string? Talosctl = null)
+internal sealed partial record TalosOptions(string Talosconfig, string Node, IReadOnlyList<string> Endpoints)
 {
-    /// <summary>node と endpoints に書けるもの。IPv4 / IPv6 のアドレスかホスト名で、- で始まらない(talosctl のフラグと読まれない)</summary>
+    /// <summary>node と endpoints に書けるもの。IPv4 / IPv6 のアドレスかホスト名で、- で始まらない</summary>
     public static bool IsHost(string s) => HostRe().IsMatch(s);
+
+    [GeneratedRegex(@"^(?:[A-Za-z0-9][A-Za-z0-9.\-]*|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$")]
+    private static partial Regex HostRe();
 }
 
-/// <summary>talosctl を動かすときのコマンド。ブラウザからは何も渡らず、全部 mado.json から作る</summary>
-internal static class TalosCommand
+/// <summary>Talos につなげなかった。Reason は WebSocket を閉じる理由や API の返事に使う短い英語(画面が日本語にする)</summary>
+internal sealed class TalosException(string reason, string? detail = null) : Exception(detail is null ? reason : $"{reason} ({detail})")
 {
-    /// <summary>
-    /// talosctl に渡す引数。いつも `--talosconfig &lt;設定&gt; --nodes &lt;node&gt; --endpoints &lt;endpoints&gt; dashboard` の形。
-    /// configPath は talosconfig の場所(Windows では渡すための名前付きパイプ。TalosSecret、ConfigPipe)
-    /// </summary>
-    public static IReadOnlyList<string> Arguments(TalosOptions o, string configPath) =>
-        ["--talosconfig", configPath, "--nodes", o.Node, "--endpoints", string.Join(',', o.Endpoints), "dashboard"];
-
-    /// <summary>
-    /// 電源の操作の引数。いつも `--talosconfig &lt;設定&gt; --nodes &lt;node&gt; --endpoints &lt;endpoints&gt; shutdown|reboot --wait=false` の形。
-    /// Talos がノードを止める準備(cordon・drain・サービスの停止)をしてから電源を切る・再起動する。--wait=false で、Talos が受け付けたら返る
-    /// </summary>
-    public static IReadOnlyList<string> PowerArguments(TalosOptions o, string configPath, TalosPower action) =>
-        ["--talosconfig", configPath, "--nodes", o.Node, "--endpoints", string.Join(',', o.Endpoints),
-            action == TalosPower.Shutdown ? "shutdown" : "reboot", "--wait=false"];
-
-    /// <summary>
-    /// CreateProcess に渡す 1 行。exe も引数も、CommandLineToArgvW が元の値に戻せるように囲む
-    /// (空白か " を含むものだけを "" で囲み、" の前と、閉じの " の前の \ を倍にする)
-    /// </summary>
-    public static string CommandLine(string exe, IEnumerable<string> args) =>
-        string.Join(' ', new[] { exe }.Concat(args).Select(Quote));
-
-    internal static string Quote(string s)
-    {
-        if (s.Length > 0 && s.IndexOfAny([' ', '\t', '\n', '\v', '"']) < 0) return s;
-        var b = new StringBuilder("\"");
-        var slashes = 0;
-        foreach (var c in s)
-        {
-            if (c == '\\') { slashes++; continue; }
-            if (c == '"') b.Append('\\', slashes * 2 + 1);
-            else b.Append('\\', slashes);
-            slashes = 0;
-            b.Append(c);
-        }
-        b.Append('\\', slashes * 2);
-        return b.Append('"').ToString();
-    }
-
-    /// <summary>talosctl の場所。設定に書いてあればそこ(無ければ null)、無ければ PATH の中の talosctl.exe</summary>
-    public static string? FindTalosctl(TalosOptions o, string? path, Func<string, bool> exists)
-    {
-        if (o.Talosctl is not null) return exists(o.Talosctl) ? o.Talosctl : null;
-        var name = OperatingSystem.IsWindows() ? "talosctl.exe" : "talosctl";
-        foreach (var dir in (path ?? "").Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            // 相対の PATH(. など)はサービスの作業フォルダ次第になるので見ない
-            if (!System.IO.Path.IsPathFullyQualified(dir)) continue;
-            var p = System.IO.Path.Combine(dir, name);
-            if (exists(p)) return p;
-        }
-        return null;
-    }
+    public string Reason { get; } = reason;
+    public string? Detail { get; } = detail;
 }
 
 /// <summary>
 /// talosconfig を開く。Windows では DPAPI で保護したもので、鍵は LocalMachine の範囲で保護してあり、
-/// ファイルの ACL(SYSTEM と Administrators だけ)で読める人を絞る。復号した中身はメモリにだけ置き、名前付きパイプで talosctl に渡す。
-/// ほか(Linux のコンテナ)では平文のファイル(Kubernetes の Secret を読み取りだけで置いたもの)で、talosctl にはその場所を渡す
+/// ファイルの ACL(SYSTEM と Administrators だけ)で読める人を絞る。ほか(Linux のコンテナ)では平文のファイル(Kubernetes の Secret を読み取りだけで置いたもの)。
+/// どちらも mado は中身をディスクに書かない(Windows では SChannel のために、鍵だけ Windows のキーコンテナに置き、閉じるときに消す。TalosTls.cs の ManagedTls)
 /// </summary>
 internal static partial class TalosSecret
 {
@@ -94,32 +47,115 @@ internal static partial class TalosSecret
     }
 
     /// <summary>
-    /// talosconfig のクライアント証明書の期限。使う context(先頭の `context:`)の crt を読み、その名前の段が見つからなければ最初の crt。
+    /// 使う context(先頭の `context:`)の段 [Start, End)。段は contexts: の下だけで探し(ca や crt のような名前の context でも、ほかの項目に当たらない)、
+    /// その段より字下げの浅い行で終わる(次の context の項目を拾わない)。その名前の段が見つからなければ全体(最初の段の項目を読む)
+    /// </summary>
+    static (int Start, int End) Section(ReadOnlySpan<char> text)
+    {
+        string? current = null;
+        foreach (var m in CurrentRe().EnumerateMatches(text))
+        {
+            // context: <名前>(引用符があれば外す)。名前は秘密でない
+            current = text.Slice(m.Index, m.Length)["context:".Length..].Trim().Trim("\"'").ToString();
+            break;
+        }
+        var contexts = -1;
+        foreach (var m in ContextsRe().EnumerateMatches(text))
+        {
+            contexts = m.Index + m.Length;
+            break;
+        }
+        if (current is null || contexts < 0) return (0, text.Length);
+        foreach (var m in new Regex($@"(?m)^[ \t]+{Regex.Escape(current)}:[ \t]*\r?$").EnumerateMatches(text, contexts))
+        {
+            var header = text.Slice(m.Index, m.Length);
+            var indent = header.Length - header.TrimStart(" \t").Length;
+            var start = m.Index + m.Length;
+            for (var pos = start; pos < text.Length;)
+            {
+                var nl = text[pos..].IndexOf('\n');
+                var end = nl < 0 ? text.Length : pos + nl;
+                var line = text[pos..end].TrimEnd('\r');
+                if (!line.IsWhiteSpace() && line.Length - line.TrimStart(" \t").Length <= indent) return (start, pos);
+                pos = end + 1;
+            }
+            return (start, text.Length);
+        }
+        return (0, text.Length);
+    }
+
+    /// <summary>段の中の項目(ca・crt・key。値は PEM の base64)を外した PEM のバイト。無ければ null。文字列にはしない(key のため)</summary>
+    static byte[]? Item(ReadOnlySpan<char> section, string name)
+    {
+        foreach (var m in new Regex($@"(?m)^[ \t]*{name}:[ \t]*[""']?[A-Za-z0-9+/=]+[""']?[ \t]*\r?$").EnumerateMatches(section))
+        {
+            var value = section.Slice(m.Index, m.Length).TrimStart(" \t")[(name.Length + 1)..].Trim(" \t\r\"'");
+            var buf = new byte[value.Length / 4 * 3 + 3];
+            try
+            {
+                if (!Convert.TryFromBase64Chars(value, buf, out var n)) return null;
+                return buf[..n];
+            }
+            finally { CryptographicOperations.ZeroMemory(buf); }
+        }
+        return null;
+    }
+
+    /// <summary>talosconfig を文字にして渡し、終わったら 0 で消す(文字列にしない)</summary>
+    static T WithText<T>(ReadOnlySpan<byte> talosconfig, Func<char[], int, T> use)
+    {
+        var chars = new char[Encoding.UTF8.GetCharCount(talosconfig)];
+        try { return use(chars, Encoding.UTF8.GetChars(talosconfig, chars)); }
+        finally { Array.Clear(chars); }
+    }
+
+    /// <summary>
+    /// talosconfig のクライアント証明書の期限。使う context の crt を読み、その名前の段が見つからなければ最初の crt。
     /// talosctl config new が書くのは context が 1 つの形。読めなければ null
     /// </summary>
-    public static DateTimeOffset? NotAfter(ReadOnlySpan<byte> talosconfig)
+    public static DateTimeOffset? NotAfter(ReadOnlySpan<byte> talosconfig) => WithText<DateTimeOffset?>(talosconfig, (chars, n) =>
     {
-        var text = Encoding.UTF8.GetString(talosconfig);
-        var start = 0;
-        // 段は contexts: の下だけで探す(ca や crt のような名前の context でも、ほかの項目に当たらない)
-        if (CurrentRe().Match(text) is { Success: true } cur
-            && ContextsRe().Match(text) is { Success: true } contexts
-            && new Regex($@"(?m)^\s+{Regex.Escape(cur.Groups[1].Value)}:\s*$").Match(text, contexts.Index + contexts.Length) is { Success: true } section)
-            start = section.Index + section.Length;
-        var m = CrtRe().Match(text, start);
-        if (!m.Success) return null;
+        var text = chars.AsSpan(0, n);
+        var (start, end) = Section(text);
+        if (Item(text[start..end], "crt") is not { } bytes) return null;
+        var pem = Encoding.ASCII.GetString(bytes);
         try
         {
-            var pem = Encoding.ASCII.GetString(Convert.FromBase64String(m.Groups[1].Value));
             var found = PemEncoding.Find(pem);
             if (pem[found.Label] != "CERTIFICATE") return null;
             using var cert = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(pem[found.Base64Data]));
             return new DateTimeOffset(cert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
         }
         catch (Exception e) when (e is FormatException or ArgumentException or CryptographicException) { return null; }
-    }
+    });
 
-    // ファイルが変わったとき(setup.ps1 で作り直したとき)だけ読み直す
+    /// <summary>Talos API につなぐ鍵(使う context の ca・crt・key)。そろっていなければ TalosException("talosconfig unreadable")</summary>
+    public static TalosCredentials Credentials(ReadOnlySpan<byte> talosconfig) => WithText(talosconfig, (chars, n) =>
+    {
+        var text = chars.AsSpan(0, n);
+        var (start, end) = Section(text);
+        var section = text[start..end];
+        var ca = Item(section, "ca");
+        var crt = Item(section, "crt");
+        var key = Item(section, "key");
+        var keyChars = key is null ? null : new char[key.Length];
+        try
+        {
+            if (ca is null || crt is null || key is null)
+                throw new TalosException("talosconfig unreadable",
+                    string.Join('・', new[] { ("ca", ca), ("crt", crt), ("key", key) }.Where(x => x.Item2 is null).Select(x => x.Item1)) + " が読めない");
+            Encoding.ASCII.GetChars(key, keyChars);
+            try { return new TalosCredentials(Encoding.ASCII.GetString(ca), Encoding.ASCII.GetString(crt), keyChars); }
+            catch (Exception e) when (e is ArgumentException or FormatException) { throw new TalosException("talosconfig unreadable", "key が PEM でない"); }
+        }
+        finally
+        {
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+            if (keyChars is not null) Array.Clear(keyChars);
+        }
+    });
+
+    // ファイルが変わったとき(鍵を作り直したとき)だけ読み直す
     static readonly Lock Gate = new();
     static readonly Dictionary<string, (DateTime Written, DateTimeOffset? NotAfter)> Cache = [];
 
@@ -143,8 +179,25 @@ internal static partial class TalosSecret
         return notAfter;
     }
 
-    [GeneratedRegex(@"(?m)^\s*crt:\s*[""']?([A-Za-z0-9+/=]+)[""']?\s*$")]
-    private static partial Regex CrtRe();
+    /// <summary>
+    /// 本物の Talos API のクライアント。開くたびに talosconfig を読む(作り直しても mado の再起動は要らない)。
+    /// 鍵は TLS の道具(OpenSSL の SSL_CTX か X509Certificate2)にだけ残し、読んだ中身は 0 で消す
+    /// </summary>
+    public static ITalosMachine Open(TalosOptions o)
+    {
+        byte[] plain;
+        try { plain = Read(o.Talosconfig); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            throw new TalosException("talosconfig unreadable", $"{o.Talosconfig}: {e.Message}");
+        }
+        try
+        {
+            using var cred = Credentials(plain);
+            return TalosClient.Open(o, cred);
+        }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
 
     [GeneratedRegex(@"(?m)^context:\s*[""']?([^\s""']+)[""']?\s*$")]
     private static partial Regex CurrentRe();
@@ -153,53 +206,193 @@ internal static partial class TalosSecret
     private static partial Regex ContextsRe();
 }
 
-/// <summary>talosctl を動かせなかった。Reason は WebSocket を閉じる理由(短い英語。画面が日本語にする)</summary>
-internal sealed class TalosStartException(string reason, string? detail = null) : Exception(detail is null ? reason : $"{reason} ({detail})")
-{
-    public string Reason { get; } = reason;
-}
+/// <summary>Talos API を開く。試験では偽物を返す。開けなければ TalosException</summary>
+internal delegate ITalosMachine TalosOpener(TalosOptions talos);
 
-/// <summary>擬似端末で動かしているもの。ConPty(Windows)、PosixPty(Linux)と、試験の偽物</summary>
-internal interface ITerminal : IAsyncDisposable
+/// <summary>失敗を短い英語の理由(画面が日本語にする)と、ログと画面に添える詳しい文にする</summary>
+internal static class TalosFailure
 {
-    /// <summary>画面に出すバイト。0 は終わった(プロセスが終わり、出力を出し切った)</summary>
-    ValueTask<int> ReadAsync(Memory<byte> buf, CancellationToken ct);
-    /// <summary>キー入力</summary>
-    ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct);
-    void Resize(int cols, int rows);
-    /// <summary>終わっていれば終了コード</summary>
-    int? ExitCode { get; }
+    public static (string Reason, string? Detail) Of(Exception e)
+    {
+        switch (e)
+        {
+            case TalosException t: return (t.Reason, t.Detail);
+            case TalosApiException { Code: TalosApiException.PermissionDenied } a: return ("permission denied", a.Message);
+            case TalosApiException { Code: TalosApiException.Unauthenticated } a: return ("unauthenticated", a.Message);
+            case TalosApiException { Code: TalosApiException.Unavailable } a: return ("unreachable", a.Message);
+            case TalosApiException a: return ("api error", a.Message);
+            case OperationCanceledException or TimeoutException: return ("timeout", null);
+        }
+        // HttpClient は接続の失敗を HttpRequestException で包む。中の一番具体的なものを見る
+        for (var inner = e; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is TalosTlsException tls) return ("tls failed", tls.Message);
+            if (inner is TalosException t) return (t.Reason, t.Detail);
+            if (inner is SocketException s) return ("unreachable", s.Message);
+        }
+        return e is HttpRequestException or IOException ? ("unreachable", e.Message) : ("api error", e.Message);
+    }
 }
-
-/// <summary>端末を始める。talos は設定の値で、ブラウザから来るのは大きさだけ</summary>
-internal delegate Task<ITerminal> TerminalStarter(TalosOptions talos, int cols, int rows, CancellationToken ct);
 
 /// <summary>
-/// Talos のダッシュボード(`talosctl dashboard`)の中継。ブラウザは WebSocket(/ws/talos)で来る。
+/// Talos のダッシュボードの中身を作る。2 秒ごとに Talos API(Version・Hostname・Memory・SystemStat・LoadAvg・Processes・ServiceList)を読み、
+/// CPU とプロセスの CPU は前の回との差から割合にする(talosctl dashboard の Summary と Monitor にあたる)
+/// </summary>
+internal sealed class TalosDashboard(Func<DateTimeOffset>? clock = null)
+{
+    /// <summary>プロセスの上位の数</summary>
+    public const int TopProcesses = 10;
+    readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
+    TalosCpu? _cpu;
+    Dictionary<int, double> _procCpu = [];
+    DateTimeOffset _procAt;
+
+    /// <summary>1 回分を読む。全部失敗したら TalosError(つながらない・鍵が通らないなど)、一部だけなら errors に書いた TalosStat</summary>
+    public async Task<object> Poll(ITalosMachine m, CancellationToken ct)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(TimeSpan.FromSeconds(10));
+        var t = wait.Token;
+        var version = m.Version(t);
+        var hostname = m.Hostname(t);
+        var memory = m.Memory(t);
+        var stat = m.SystemStat(t);
+        var load = m.LoadAvg(t);
+        var procs = m.Processes(t);
+        var services = m.ServiceList(t);
+        Task[] all = [version, hostname, memory, stat, load, procs, services];
+        try { await Task.WhenAll(all); }
+        catch when (!ct.IsCancellationRequested) { }
+        ct.ThrowIfCancellationRequested();
+        if (all.All(x => !x.IsCompletedSuccessfully))
+        {
+            var (reason, detail) = TalosFailure.Of(all.Select(x => x.Exception?.InnerException).FirstOrDefault(x => x is not null) ?? new TimeoutException());
+            // つながらなかったら、次に読めたときの差は前の回からにしない
+            _cpu = null;
+            _procCpu = [];
+            return new TalosError("error", reason, detail);
+        }
+        var now = _now();
+        var errors = all.Select((x, i) => x.IsCompletedSuccessfully ? null : $"{Names[i]}: {TalosFailure.Of(x.Exception?.InnerException ?? new TimeoutException()).Reason}")
+            .OfType<string>().ToArray();
+
+        TalosCpuJson? cpu = null;
+        TalosProcsJson? procCount = null;
+        long? boot = null;
+        if (stat.IsCompletedSuccessfully)
+        {
+            var s = stat.Result;
+            boot = s.BootTime == 0 ? null : (long)s.BootTime;
+            if (s.CpuTotal is { } c)
+            {
+                if (_cpu is { } p && c.Total - p.Total is var total and > 0)
+                    cpu = new TalosCpuJson(
+                        Percent(c.Busy - p.Busy, total), Percent(c.User + c.Nice - p.User - p.Nice, total),
+                        Percent(c.System + c.Irq + c.SoftIrq - p.System - p.Irq - p.SoftIrq, total), Percent(c.Iowait - p.Iowait, total), s.Cores);
+                else cpu = new TalosCpuJson(null, null, null, null, s.Cores);
+                _cpu = c;
+            }
+            procCount = new TalosProcsJson(procs.IsCompletedSuccessfully ? procs.Result.Count : null, s.ProcsRunning, s.ProcsBlocked);
+        }
+
+        TalosTopJson[]? top = null;
+        if (procs.IsCompletedSuccessfully)
+        {
+            var list = procs.Result;
+            var seconds = (now - _procAt).TotalSeconds;
+            var prev = _procCpu;
+            top = [.. list
+                .Select(p => new TalosTopJson(p.Pid, p.Command.Length > 0 ? p.Command : Path.GetFileName(p.Executable),
+                    prev.TryGetValue(p.Pid, out var before) && seconds > 0 ? Math.Round(Math.Max(0, p.CpuTime - before) / seconds * 100, 1) : null,
+                    p.Rss, p.Threads, p.State))
+                .OrderByDescending(p => p.Cpu ?? -1).ThenByDescending(p => p.Rss).ThenBy(p => p.Pid)
+                .Take(TopProcesses)];
+            _procCpu = list.GroupBy(p => p.Pid).ToDictionary(g => g.Key, g => g.First().CpuTime);
+            _procAt = now;
+        }
+
+        return new TalosStat("stat",
+            hostname.IsCompletedSuccessfully ? hostname.Result : null,
+            version.IsCompletedSuccessfully ? version.Result.Tag : null,
+            boot, now.ToUnixTimeSeconds(), cpu,
+            memory.IsCompletedSuccessfully && memory.Result is { Total: > 0 } mem
+                ? new TalosMemoryJson(mem.Total, mem.Total - Math.Min(mem.Total, mem.Available), mem.Available, mem.Cached, mem.Buffers)
+                : null,
+            load.IsCompletedSuccessfully ? [Math.Round(load.Result.Load1, 2), Math.Round(load.Result.Load5, 2), Math.Round(load.Result.Load15, 2)] : null,
+            procCount, top,
+            services.IsCompletedSuccessfully
+                ? [.. services.Result.Select(s => new TalosServiceJson(s.Id, s.State,
+                    s.HealthUnknown ? "unknown" : s.Healthy ? "ok" : "fail", s.HealthMessage.Length > 0 ? s.HealthMessage : null))]
+                : null,
+            errors.Length > 0 ? errors : null);
+    }
+
+    static readonly string[] Names = ["version", "hostname", "memory", "systemstat", "loadavg", "processes", "servicelist"];
+
+    static double Percent(double part, double total) => Math.Round(Math.Clamp(part / total * 100, 0, 100), 1);
+}
+
+/// <summary>ログを行にする。塊が行の途中で切れていたら、残りは次の塊とつなぐ(1 行は 8 KiB まで)。whole は塊が行で終わる(Dmesg は 1 行ずつ、改行なしで来る)</summary>
+internal sealed class TalosLines
+{
+    const int MaxLine = 8 * 1024;
+    readonly StringBuilder _carry = new();
+    // 塊の境目で切れた UTF-8 の文字を次の塊とつなぐ
+    readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
+
+    public string[] Push(byte[] chunk, bool whole = false)
+    {
+        var chars = new char[_utf8.GetCharCount(chunk, flush: whole)];
+        _carry.Append(chars, 0, _utf8.GetChars(chunk, chars, flush: whole));
+        if (whole && (_carry.Length == 0 || _carry[^1] != '\n')) _carry.Append('\n');
+        var text = _carry.ToString();
+        var last = text.LastIndexOf('\n');
+        string done;
+        if (last < 0)
+        {
+            if (text.Length < MaxLine) return [];
+            done = text;
+            _carry.Clear();
+        }
+        else
+        {
+            done = text[..last];
+            _carry.Clear().Append(text, last + 1, text.Length - last - 1);
+        }
+        return [.. done.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Trim().Length > 0).Select(l => l.Length > MaxLine ? l[..MaxLine] : l)];
+    }
+}
+
+/// <summary>
+/// Talos のダッシュボードの中継。ブラウザは WebSocket(/ws/talos)で来る。
 ///
-/// 1. 最初にテキストで {"token": "...", "cols": 120, "rows": 40} を送る。token は /api/token の使い捨てのもの。
+/// 1. 最初にテキストで {"token": "..."} を送る。token は /api/token の使い捨てのもの。
 ///    トークンの中の先が Talos の先(mado.json の type が talos)のときだけ続ける
-/// 2. mado が talosctl を擬似端末(Windows は ConPTY、Linux は pty)で動かす。引数は mado.json の値だけで決まる(TalosCommand)
-/// 3. あとはバイナリが端末の入出力。テキストの {"cols": .., "rows": ..} は大きさを変える
-///
-/// 失敗したら WebSocket を理由つきで閉じる。理由は短い英語(WebSocket の理由は 123 バイトまで)。talosctl が終われば "exited &lt;コード&gt;"
+/// 2. mado が Talos API(mTLS、talosconfig の鍵)を読み、JSON のテキストで流す。ブラウザからは何も足せない(読むだけ)
+///    - {"t":"stat", …}: 2 秒ごとの中身(TalosStat)
+///    - {"t":"log","source":"kernel"|"machined","lines":[…],"reset":true}: ログ。reset はつなぎ直したので前の行を消す
+///    - {"t":"error","reason":…}: 読めなかった(ノードが止まっているなど)。5 秒ごとに読み直し、読めたら stat に戻る
+/// 3. 閉じるのはブラウザ。mado が閉じるのは始められないとき(理由つき。WebSocket の理由は 123 バイトまで)
 /// </summary>
 internal static class TalosRelay
 {
     public const string Path = "/ws/talos";
-    /// <summary>同時に動かす talosctl の数。ログインしている人でも、プロセスをいくらでも増やさせない</summary>
+    /// <summary>同時に開くダッシュボードの数。ログインしている人でも、Talos API への接続をいくらでも増やさせない</summary>
     public const int MaxSessions = 4;
-    const int MaxMessage = 64 * 1024;
+    const int MaxMessage = 4 * 1024;
     static int _active;
+    static readonly TimeSpan Interval = TimeSpan.FromSeconds(2), Retry = TimeSpan.FromSeconds(5);
+    /// <summary>machined のログを、つないだときに遡る行数</summary>
+    const int TailLines = 200;
 
-    public static async Task Serve(string user, WebSocket ws, Func<string?, Target?> authorize, TerminalStarter start,
+    public static async Task Serve(string user, WebSocket ws, Func<string?, Target?> authorize, TalosOpener open,
         Action<string> log, Action<int> sessions, CancellationToken ct)
     {
         sessions(+1);
         log($"talos open: {user}");
         try
         {
-            await Run(ws, authorize, start, m => log($"{user}: {m}"), ct);
+            await Run(ws, authorize, open, m => log($"{user}: {m}"), ct);
         }
         catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException) { }
         catch (Exception e)
@@ -213,8 +406,8 @@ internal static class TalosRelay
         }
     }
 
-    public static async Task Run(WebSocket ws, Func<string?, Target?> authorize, TerminalStarter start, Action<string> log,
-        CancellationToken ct, TimeSpan? helloTimeout = null)
+    public static async Task Run(WebSocket ws, Func<string?, Target?> authorize, TalosOpener open, Action<string> log,
+        CancellationToken ct, TimeSpan? helloTimeout = null, TimeSpan? interval = null)
     {
         var buf = new byte[MaxMessage];
         TalosHello? hello;
@@ -257,18 +450,17 @@ internal static class TalosRelay
         }
         try
         {
-            ITerminal term;
-            try { term = await start(talos, Clamp(hello.Cols, 80), Clamp(hello.Rows, 24), ct); }
-            catch (TalosStartException e)
+            ITalosMachine machine;
+            try { machine = open(talos); }
+            catch (TalosException e)
             {
                 await Fail(ws, e.Reason, log, e.Message);
                 return;
             }
             log($"talos dashboard {target.Name} (node {talos.Node})");
-            await using (term)
-                await Pump(ws, term, buf, ct);
-            var reason = term.ExitCode is { } code ? $"exited {code}" : "closed";
-            log($"talos dashboard {target.Name}: {reason}");
+            using (machine)
+                await Pump(ws, machine, buf, interval ?? Interval, log, ct);
+            log($"talos dashboard {target.Name}: closed");
         }
         finally
         {
@@ -276,57 +468,88 @@ internal static class TalosRelay
         }
     }
 
-    /// <summary>端末とブラウザのあいだを流す。どちらかが終われば、もう片方も止める</summary>
-    static async Task Pump(WebSocket ws, ITerminal term, byte[] buf, CancellationToken ct)
+    /// <summary>読んだものを流す。ブラウザが閉じたら(か、大きすぎるメッセージ)全部止める</summary>
+    static async Task Pump(WebSocket ws, ITalosMachine machine, byte[] buf, TimeSpan interval, Action<string> log, CancellationToken ct)
     {
-        // 受け取り(up)は ct だけで止める。WebSocket の受信を取り消すと、WebSocket ごと壊れて close を送れなくなるため
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var down = Task.Run(async () =>
+        var token = stop.Token;
+        // 送るのは 1 本のタスクだけ(WebSocket は同時に送れない)。遅いブラウザには作る側が待つ
+        var outbox = Channel.CreateBounded<string>(new BoundedChannelOptions(256) { SingleReader = true });
+        Task Send(string json) => outbox.Writer.WriteAsync(json, token).AsTask();
+        var sender = Task.Run(async () =>
         {
-            var b = new byte[16 * 1024];
-            int n;
-            while ((n = await term.ReadAsync(b, stop.Token)) > 0)
-                await ws.SendAsync(b.AsMemory(0, n), WebSocketMessageType.Binary, true, stop.Token);
+            await foreach (var json in outbox.Reader.ReadAllAsync(token))
+                await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, token);
         }, CancellationToken.None);
-        var up = Task.Run(async () =>
+        var poll = Task.Run(async () =>
         {
-            while (await Receive(ws, buf, ct) is { } m)
+            var dash = new TalosDashboard();
+            string? lastError = null;
+            while (true)
             {
-                if (m.Count < 0) return;
-                if (m.Type == WebSocketMessageType.Binary)
+                var r = await dash.Poll(machine, token);
+                if (r is TalosError e)
                 {
-                    if (m.Count > 0) await term.WriteAsync(buf.AsMemory(0, m.Count), ct);
+                    if (e.Reason != lastError) log($"talos: {e.Reason}{(e.Detail is null ? "" : $" ({e.Detail})")}");
+                    lastError = e.Reason;
+                    await Send(JsonSerializer.Serialize(e, ApiJson.Default.TalosError));
+                    await Task.Delay(Retry, token);
                     continue;
                 }
-                TalosResize? r = null;
-                try { r = JsonSerializer.Deserialize(buf.AsSpan(0, m.Count), ApiJson.Default.TalosResize); }
-                catch (JsonException) { }
-                if (r is not null) term.Resize(Clamp(r.Cols, 80), Clamp(r.Rows, 24));
+                lastError = null;
+                await Send(JsonSerializer.Serialize((TalosStat)r, ApiJson.Default.TalosStat));
+                await Task.Delay(interval, token);
             }
         }, CancellationToken.None);
-        var first = await Task.WhenAny(down, up);
-        if (first == down)
+        var kernel = Task.Run(() => Logs("kernel", machine.Dmesg, whole: true, Send, token), CancellationToken.None);
+        var machined = Task.Run(() => Logs("machined", t => machine.ServiceLogs("machined", TailLines, t), whole: false, Send, token), CancellationToken.None);
+        var up = Task.Run(async () =>
         {
-            // talosctl が終わった。閉じる理由に終了コードを入れる。受け取り側(up)は相手の close を受けて終わる
-            await Quiet(down);
-            await CloseOutput(ws, term.ExitCode is { } code ? $"exited {code}" : "closed");
-            if (await Task.WhenAny(up, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)) != up) ws.Abort();
-            await Quiet(up);
-        }
-        else
+            // ブラウザからは閉じるほかに送るものは無い。届いたものは読み捨てる
+            while (await Receive(ws, buf, ct) is { Count: >= 0 }) { }
+        }, CancellationToken.None);
+        // ブラウザが閉じるか、送れなくなったら終わり。poll とログは止められるまで続く(思わぬ失敗で止まったら、それも終わり)
+        var first = await Task.WhenAny(up, sender, poll, kernel, machined);
+        if (first.IsFaulted && first != up && first != sender) log($"talos: 読むのが止まった ({first.Exception?.InnerException?.Message})");
+        await stop.CancelAsync();
+        await CloseOutput(ws, "");
+        foreach (var t in new[] { sender, poll, kernel, machined })
+            // 思わぬ失敗で止まったものは上でログに書いたので、ここでは投げ直さない
+            if (t != first || !t.IsFaulted) await Quiet(t);
+        if (await Task.WhenAny(up, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)) != up) ws.Abort();
+        await Quiet(up);
+    }
+
+    /// <summary>ログを流し続ける。切れたら 5 秒あとにつなぎ直し、前の行を消させる(Dmesg は今ある分を全部送り直すため)</summary>
+    static async Task Logs(string source, Func<CancellationToken, IAsyncEnumerable<byte[]>> open, bool whole, Func<string, Task> send, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
         {
-            // ブラウザが閉じた(か、大きすぎるメッセージ)。端末は呼び出し側が閉じる(talosctl を止める)
-            await Quiet(up);
-            await CloseOutput(ws, "");
-            await stop.CancelAsync();
-            await Quiet(down);
+            var reset = true;
+            var lines = new TalosLines();
+            try
+            {
+                await foreach (var chunk in open(ct))
+                {
+                    var l = lines.Push(chunk, whole);
+                    if (l.Length == 0) continue;
+                    await send(JsonSerializer.Serialize(new TalosLog("log", source, l, reset ? true : null), ApiJson.Default.TalosLog));
+                    reset = false;
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // つながらないことは stat の側(error)で知らせる
+            }
+            await Task.Delay(Retry, ct);
         }
     }
 
     static async Task Quiet(Task t)
     {
         try { await t; }
-        catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException or TimeoutException) { }
+        catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException or TimeoutException
+            or ChannelClosedException or HttpRequestException or TalosApiException) { }
     }
 
     /// <summary>1 つのメッセージを buf に読む。閉じたら null。buf に入らなければ大きすぎるとして閉じ、Count を -1 にする</summary>
@@ -347,8 +570,6 @@ internal static class TalosRelay
         }
     }
 
-    static int Clamp(int v, int fallback) => v is >= 1 and <= 1000 ? v : fallback;
-
     static async Task CloseOutput(WebSocket ws, string reason)
     {
         try
@@ -367,144 +588,118 @@ internal static class TalosRelay
 }
 
 /// <summary>/ws/talos の最初のメッセージ</summary>
-internal sealed record TalosHello(
-    [property: System.Text.Json.Serialization.JsonPropertyName("token")] string? Token,
-    [property: System.Text.Json.Serialization.JsonPropertyName("cols")] int Cols,
-    [property: System.Text.Json.Serialization.JsonPropertyName("rows")] int Rows);
+internal sealed record TalosHello([property: JsonPropertyName("token")] string? Token);
 
-/// <summary>/ws/talos の大きさの変更</summary>
-internal sealed record TalosResize(
-    [property: System.Text.Json.Serialization.JsonPropertyName("cols")] int Cols,
-    [property: System.Text.Json.Serialization.JsonPropertyName("rows")] int Rows);
+/// <summary>2 秒ごとの中身。読めなかったものは無い(errors にその名前と理由)</summary>
+internal sealed record TalosStat(
+    [property: JsonPropertyName("t")] string T,
+    [property: JsonPropertyName("hostname")] string? Hostname,
+    [property: JsonPropertyName("version")] string? Version,
+    /// <summary>起動した時刻(Unix 秒)。稼働時間は now との差</summary>
+    [property: JsonPropertyName("boot")] long? Boot,
+    [property: JsonPropertyName("now")] long Now,
+    [property: JsonPropertyName("cpu")] TalosCpuJson? Cpu,
+    [property: JsonPropertyName("memory")] TalosMemoryJson? Memory,
+    [property: JsonPropertyName("load")] double[]? Load,
+    [property: JsonPropertyName("procs")] TalosProcsJson? Procs,
+    [property: JsonPropertyName("top")] TalosTopJson[]? Top,
+    [property: JsonPropertyName("services")] TalosServiceJson[]? Services,
+    [property: JsonPropertyName("errors")] string[]? Errors);
 
-/// <summary>
-/// 本物の端末。Windows では talosctl を ConPTY で動かし、talosconfig は名前付きパイプで渡す。
-/// Linux では pty で動かし、talosconfig は置いてある平文のファイルの場所をそのまま渡す
-/// </summary>
-internal static class TalosTerminal
-{
-    public static Task<ITerminal> Start(TalosOptions o, int cols, int rows, Action<string> log) =>
-        Task.FromResult(Spawn(o, path => TalosCommand.Arguments(o, path), cols, rows, log));
+/// <summary>CPU の割合(%)。最初の回は差が無いので usage などは無い</summary>
+internal sealed record TalosCpuJson(
+    [property: JsonPropertyName("usage")] double? Usage,
+    [property: JsonPropertyName("user")] double? User,
+    [property: JsonPropertyName("system")] double? System,
+    [property: JsonPropertyName("iowait")] double? Iowait,
+    [property: JsonPropertyName("cores")] int Cores);
 
-    /// <summary>talosctl を擬似端末で動かす。引数は args(talosconfig の場所から作る)だけ</summary>
-    internal static ITerminal Spawn(TalosOptions o, Func<string, IReadOnlyList<string>> args, int cols, int rows, Action<string> log)
-    {
-        string Exe() => TalosCommand.FindTalosctl(o, Environment.GetEnvironmentVariable("PATH"), File.Exists)
-            ?? throw new TalosStartException("talosctl not found", o.Talosctl ?? "PATH に talosctl が無い");
-        if (OperatingSystem.IsLinux()) return SpawnPosix(o, Exe(), args, cols, rows);
-        if (!OperatingSystem.IsWindows()) throw new TalosStartException("not supported", "擬似端末は Windows と Linux だけ");
-        var exe = Exe();
-        byte[] secret;
-        try { secret = TalosSecret.Read(o.Talosconfig); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
-        {
-            throw new TalosStartException("talosconfig unreadable", $"{o.Talosconfig}: {e.Message}");
-        }
-        // パイプが中身を持ち、渡し終えたら消す
-        var pipe = ConfigPipe.Start(secret, log);
-        try
-        {
-            var pty = ConPty.Start(TalosCommand.CommandLine(exe, args(pipe.Path)), cols, rows, pipe);
-            pipe.Allow(pty.ProcessId);
-            return pty;
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
-        {
-            pipe.Dispose();
-            throw new TalosStartException("start failed", e.Message);
-        }
-    }
+/// <summary>メモリ(バイト)。used は total − available</summary>
+internal sealed record TalosMemoryJson(
+    [property: JsonPropertyName("total")] ulong Total,
+    [property: JsonPropertyName("used")] ulong Used,
+    [property: JsonPropertyName("available")] ulong Available,
+    [property: JsonPropertyName("cached")] ulong Cached,
+    [property: JsonPropertyName("buffers")] ulong Buffers);
 
-    /// <summary>
-    /// Linux。talosconfig は平文のファイル(Kubernetes の Secret)なので、場所をそのまま talosctl に渡す。
-    /// 読めることだけ先に確かめる(talosctl の分かりにくい失敗の前に、理由を返す)
-    /// </summary>
-    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    static PosixPty SpawnPosix(TalosOptions o, string exe, Func<string, IReadOnlyList<string>> args, int cols, int rows)
-    {
-        try { using var _ = File.OpenRead(o.Talosconfig); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new TalosStartException("talosconfig unreadable", $"{o.Talosconfig}: {e.Message}");
-        }
-        try { return PosixPty.Start(exe, args(o.Talosconfig), cols, rows); }
-        catch (IOException e) { throw new TalosStartException("start failed", e.Message); }
-    }
-}
+internal sealed record TalosProcsJson(
+    [property: JsonPropertyName("total")] int? Total,
+    [property: JsonPropertyName("running")] ulong Running,
+    [property: JsonPropertyName("blocked")] ulong Blocked);
+
+/// <summary>CPU の上位のプロセス。cpu は前の回からの割合(%。1 コアで 100)、rss はバイト</summary>
+internal sealed record TalosTopJson(
+    [property: JsonPropertyName("pid")] int Pid,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("cpu")] double? Cpu,
+    [property: JsonPropertyName("rss")] ulong Rss,
+    [property: JsonPropertyName("threads")] int Threads,
+    [property: JsonPropertyName("state")] string State);
+
+/// <summary>サービス。health は ok・fail・unknown</summary>
+internal sealed record TalosServiceJson(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("health")] string Health,
+    [property: JsonPropertyName("message")] string? Message);
+
+internal sealed record TalosLog(
+    [property: JsonPropertyName("t")] string T,
+    [property: JsonPropertyName("source")] string Source,
+    [property: JsonPropertyName("lines")] string[] Lines,
+    [property: JsonPropertyName("reset")] bool? Reset);
+
+internal sealed record TalosError(
+    [property: JsonPropertyName("t")] string T,
+    [property: JsonPropertyName("reason")] string Reason,
+    [property: JsonPropertyName("detail")] string? Detail);
 
 /// <summary>Talos の電源の操作。ブラウザが選べるのはこの 2 つだけ</summary>
 internal enum TalosPower { Shutdown, Reboot }
 
-/// <summary>電源の操作の結果。Reason は失敗の短い英語(画面が日本語にする)、Detail は talosctl が最後に書いた行</summary>
+/// <summary>電源の操作の結果。Reason は失敗の短い英語(画面が日本語にする)、Detail は Talos API か接続の失敗の文</summary>
 internal sealed record TalosPowerResult(
-    [property: System.Text.Json.Serialization.JsonPropertyName("ok")] bool Ok,
-    [property: System.Text.Json.Serialization.JsonPropertyName("reason")] string? Reason = null,
-    [property: System.Text.Json.Serialization.JsonPropertyName("detail")] string? Detail = null);
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("detail")] string? Detail = null);
 
 /// <summary>電源の操作を動かす。試験では偽物を渡す</summary>
 internal delegate Task<TalosPowerResult> TalosPowerRunner(TalosOptions talos, TalosPower action, CancellationToken ct);
 
 /// <summary>
-/// `talosctl shutdown|reboot --wait=false` を動かして、終わるまで待つ。talosconfig はダッシュボードと同じ渡し方(Windows は名前付きパイプ)なので、
-/// talosctl は擬似端末(画面の見えない端末)で動かし、出力の最後の行を失敗の理由にする
+/// Talos API の Shutdown / Reboot を頼む(talosctl shutdown / reboot --wait=false と同じ)。
+/// Talos がノードを止める準備(cordon・drain・サービスの停止)をしてから電源を切る・再起動する。受け付けたら返る
 /// </summary>
-internal static partial class TalosPowerCommand
+internal static class TalosPowerCommand
 {
-    /// <summary>talosctl が返るまで待つ時間。--wait=false なので、ふつうは数秒で返る</summary>
+    /// <summary>返事を待つ時間。ふつうは数秒で返る</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
-    public static async Task<TalosPowerResult> Run(TalosOptions o, TalosPower action, Action<string> log, CancellationToken ct)
+    public static async Task<TalosPowerResult> Run(TalosOptions o, TalosPower action, TalosOpener open, Action<string> log, CancellationToken ct)
     {
-        ITerminal pty;
-        try { pty = TalosTerminal.Spawn(o, path => TalosCommand.PowerArguments(o, path, action), 200, 25, log); }
-        catch (TalosStartException e)
+        try
         {
-            log($"talos {Name(action)} failed: {e.Message}");
-            return new TalosPowerResult(false, e.Reason);
-        }
-        await using (pty)
-        {
+            using var machine = open(o);
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
             wait.CancelAfter(Timeout);
-            var output = new MemoryStream();
-            var buf = new byte[4096];
             try
             {
-                int n;
-                while ((n = await pty.ReadAsync(buf, wait.Token)) > 0)
-                    if (output.Length < 64 * 1024) output.Write(buf, 0, n);
+                if (action == TalosPower.Shutdown) await machine.Shutdown(wait.Token);
+                else await machine.Reboot(wait.Token);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 return new TalosPowerResult(false, "timeout");
             }
-            var code = pty.ExitCode;
-            return code == 0
-                ? new TalosPowerResult(true)
-                : new TalosPowerResult(false, code is { } c ? $"exited {c}" : "closed", LastLine(output.ToArray()));
+            return new TalosPowerResult(true);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var (reason, detail) = TalosFailure.Of(e);
+            log($"talos {Name(action)} failed: {reason}{(detail is null ? "" : $" ({detail})")}");
+            return new TalosPowerResult(false, reason, detail);
         }
     }
 
     public static string Name(TalosPower action) => action == TalosPower.Shutdown ? "shutdown" : "reboot";
-
-    /// <summary>端末の出力から、制御の列を除いた最後の空でない行(長ければ切る)。無ければ null</summary>
-    internal static string? LastLine(ReadOnlySpan<byte> output)
-    {
-        // ConPTY は行を改行でなく、カーソルの位置の指定(CSI … H)で並べることがあるので、それは改行とみなす
-        var text = AnsiRe().Replace(Encoding.UTF8.GetString(output), m => m.Value[^1] is 'H' or 'f' && m.Value[1] == '[' ? "\n" : "");
-        var line = text.Split('\n').Select(l => ControlRe().Replace(l, "").Trim()).LastOrDefault(l => l.Length > 0);
-        return line is null ? null : line.Length > 300 ? line[..300] : line;
-    }
-
-    // CSI(ESC [ … 終わりの字)、OSC(ESC ] … BEL か ESC \)、文字集合の選択など
-    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]")]
-    private static partial Regex AnsiRe();
-
-    [GeneratedRegex(@"[\x00-\x08\x0b-\x1f\x7f]")]
-    private static partial Regex ControlRe();
-}
-internal sealed partial record TalosOptions
-{
-    [GeneratedRegex(@"^(?:[A-Za-z0-9][A-Za-z0-9.\-]*|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$")]
-    private static partial Regex HostRe();
 }

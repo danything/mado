@@ -35,7 +35,7 @@ static class E2E
         return Path.Combine(dir, name);
     }
 
-    static string RepoRoot
+    public static string RepoRoot
     {
         get
         {

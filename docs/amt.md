@@ -2,7 +2,7 @@
 
 mado は RDP の PC のほかに、Intel AMT(vPro)の機械を `targets` に並べられる。今できるのは電源の状態を見ることと電源の操作、SOL(Serial over LAN)の端末、IDE-R(手元の ISO を CD-ROM として見せて起動する)。
 KVM はまだ無い。
-AMT の先で Talos が動いているなら、`talosctl dashboard` は AMT とは別の先(`"type": "talos"`)として一覧に並べ、AMT の認証なしで開く([talos.md](talos.md))。
+AMT の先で Talos が動いているなら、Talos のダッシュボードは AMT とは別の先(`"type": "talos"`)として一覧に並べ、AMT の認証なしで開く([talos.md](talos.md))。
 
 ```
 ブラウザ ──https──> mado
@@ -171,7 +171,7 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
   電源は、「電源オン」が 1 回押しで入ることと、強制電源オフが 2 回押しのままであることを見る。
   パスワードの保存は、違うパスワードを保存しないこと、つながると保存して次から欄に入ること(自動ではつながない)、IndexedDB に平文が無く鍵を取り出せないこと、ほかの先に持ち越さないこと、保存したもので断られたら 1 度でやめて入れ直さないこと、上書き、「保存を消去」、チェックを外してつなぐと消えること、ログアウトで消えることを見る。
   試験の mado は http なので、そのままの Chromium には WebCrypto が無い。まずそのまま開いて、チェックが出ずに AMT を開けることを見てから、`--unsafely-treat-insecure-origin-as-secure` を付けた Chromium で保存を試す。
-  Talos のダッシュボードの先(`z440-talos`)も並べ、一覧から開くと `/ws/talos` につなぎ、閉じた理由と「もう一度開く」が出るところまで試す(偽の talosctl を pty で動かし、電源の操作も受け付けられるところまで。[talos.md](talos.md#試験))
+  Talos のダッシュボードの先(`z440-talos`)も並べ、試験の側が立てる偽の Talos API(amt.test:50000、mTLS)を mado が読んで、ホスト名・サービス・ログが出ること、電源の操作が届くこと、鍵の無い先(`z440-talos-nokey`)では閉じた理由と「もう一度開く」が出ることを試す([talos.md](talos.md#試験))
 
 ```powershell
 wslc network create amtnet   # 「address pool」で失敗したら --subnet 10.231.77.0/24 などを付ける

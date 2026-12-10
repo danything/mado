@@ -1,6 +1,7 @@
 #!/bin/sh
 # mado を Linux のコンテナで動かす。AMT の電源と SOL、Talos のダッシュボードの入口の試験用(tls は off、http の 8080)。
-# Talos の先は偽の talosctl(受け取った引数を書いて終わるシェル)を pty で動かす。ダッシュボードは「exited 0」で閉じ、電源の操作は受け付けられる。
+# Talos の先は試験の側(tests/e2e/FakeTalos.cs)が amt.test:50000 に立てる偽の Talos API を読む。talosconfig は試験の側がリポジトリの obj/amt-e2e/ に書く(開くたびに読むので、mado より後でよい)。
+# z440-talos-nokey は鍵が無い先(閉じた理由と「もう一度開く」を見る)。
 # session.key は決まった値にして、試験(tests/e2e)が Cookie とトークンを作れるようにする。OIDC はログインのときにしか使わないので、でたらめな値でよい。
 # 偽の AMT(amt.test)は試験の側(e2e.sh)が立てる。画面は dotnet build server が書き出して埋め込む。
 #   wslc network create amtnet
@@ -10,9 +11,6 @@ set -e
 D=/tmp/mado-amt
 rm -rf $D && mkdir -p $D/data
 printf '\001%.0s' $(seq 1 32) > $D/data/session.key
-printf 'context: e2e\n' > $D/talosconfig
-printf '#!/bin/sh\necho "talosctl $*"\n' > $D/talosctl
-chmod +x $D/talosctl
 cat > $D/mado.json <<'EOF'
 {
   "host": "mado.test",
@@ -23,7 +21,8 @@ cat > $D/mado.json <<'EOF'
   "targets": [
     { "name": "pc", "host": "127.0.0.1" },
     { "name": "z440-amt", "type": "amt", "host": "amt.test" },
-    { "name": "z440-talos", "type": "talos", "talosconfig": "talosconfig", "node": "10.10.0.4", "talosctl": "talosctl" }
+    { "name": "z440-talos", "type": "talos", "talosconfig": "/src/obj/amt-e2e/talosconfig", "node": "amt.test" },
+    { "name": "z440-talos-nokey", "type": "talos", "talosconfig": "missing", "node": "amt.test" }
   ],
   "status": { "port": 0 },
   "update": { "enabled": false }

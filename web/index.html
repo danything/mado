@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="./vendor/blades.min.css" />
     <link rel="stylesheet" href="./vendor/xterm.css" />
     <link rel="stylesheet" href="./style.css" />
-    <!-- 画面は tsc が書き出したファイルごとの ES モジュール。xterm.js は SOL と Talos の端末を開くときに import() で読む(term.ts) -->
+    <!-- 画面は tsc が書き出したファイルごとの ES モジュール。xterm.js は SOL の端末を開くときに import() で読む(term.ts) -->
     <script type="importmap">
       {
         "imports": {
@@ -190,7 +190,7 @@
       </nav>
       <div id="sol" class="tty"></div>
     </section>
-    <!-- Talos のダッシュボード(talos/view.ts)。talosctl dashboard の端末が主で、上の常に出ているバーは SOL と同じ形 -->
+    <!-- Talos のダッシュボード(talos/view.ts)。上の常に出ているバーは SOL と同じ形 -->
     <section id="talos" hidden>
       <nav class="bar overlay pinned" id="talos-bar" data-shown>
         <ul>
@@ -202,7 +202,7 @@
         <ul>
           <!-- 電源の操作(シャットダウン・再起動)。2 回押しで確定する(two-press.ts) -->
           <li id="talos-actions"></li>
-          <!-- talosctl が終わったら出す -->
+          <!-- mado が閉じたら出す -->
           <li>
             <button
               type="button"
@@ -221,7 +221,62 @@
           </li>
         </ul>
       </nav>
-      <div id="talos-term" class="tty"></div>
+      <!-- mado が Talos API から読んだ値(talos/view.ts が textContent で入れる)。強弱は順位: ホスト名、CPU とメモリ、サービス、プロセス、ログの順 -->
+      <div id="talos-dash" data-state="loading">
+        <header class="talos-head">
+          <h2 id="talos-host"></h2>
+          <p><span id="talos-version"></span><span id="talos-uptime"></span></p>
+        </header>
+        <div class="talos-meters">
+          <div class="meter" id="talos-cpu">
+            <span class="label">CPU</span><strong class="value"></strong>
+            <span class="track"><span class="fill"></span></span>
+            <span class="sub"></span>
+          </div>
+          <div class="meter" id="talos-mem">
+            <span class="label">メモリ</span><strong class="value"></strong>
+            <span class="track"><span class="fill"></span></span>
+            <span class="sub"></span>
+          </div>
+          <dl class="talos-facts">
+            <dt>負荷(1・5・15 分)</dt>
+            <dd id="talos-load"></dd>
+            <dt>プロセス</dt>
+            <dd id="talos-procs"></dd>
+          </dl>
+        </div>
+        <p id="talos-errors" class="note" data-kind="warn"></p>
+        <div class="talos-lists">
+          <section aria-labelledby="talos-services-title">
+            <h3 id="talos-services-title">サービス</h3>
+            <ul id="talos-services"></ul>
+          </section>
+          <section aria-labelledby="talos-top-title">
+            <h3 id="talos-top-title">プロセス(CPU の多い順)</h3>
+            <table id="talos-top">
+              <thead>
+                <tr>
+                  <th scope="col">名前</th>
+                  <th scope="col" class="num">PID</th>
+                  <th scope="col" class="num">CPU</th>
+                  <th scope="col" class="num">メモリ</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </section>
+        </div>
+        <div class="talos-logs">
+          <section aria-labelledby="talos-log-kernel-title">
+            <h3 id="talos-log-kernel-title">カーネル</h3>
+            <pre id="talos-log-kernel" tabindex="0"></pre>
+          </section>
+          <section aria-labelledby="talos-log-machined-title">
+            <h3 id="talos-log-machined-title">machined</h3>
+            <pre id="talos-log-machined" tabindex="0"></pre>
+          </section>
+        </div>
+      </div>
     </section>
     <!-- AMT の「ISO から起動」と「SOL・IDE-R を有効にする」の前に出す(amt/view.ts の ask) -->
     <dialog

@@ -6,21 +6,28 @@ import {
   expiryNote,
   explainDashboardError,
   explainPowerResult,
+  explainTalosError,
+  formatBytes,
+  formatPercent,
+  formatUptime,
   helloMessage,
-  resizeMessage,
+  LogBuffer,
+  parseMessage,
+  rankServices,
   TALOS_POWER,
+  type TalosMessage,
   type TalosPowerAction,
+  type TalosService,
 } from "./dashboard.ts";
 
 /** 偽の WebSocket。送ったものを sent に溜め、fire で出来事を起こす */
 class FakeSocket implements DashSocket {
-  binaryType: BinaryType = "blob";
   readyState = 0;
-  sent: (string | Uint8Array)[] = [];
+  sent: string[] = [];
   closed = false;
   private handlers: Record<string, ((e: never) => void)[]> = {};
 
-  send(data: string | Uint8Array): void {
+  send(data: string): void {
     this.sent.push(data);
   }
   close(): void {
@@ -37,14 +44,12 @@ class FakeSocket implements DashSocket {
 }
 
 describe("Talos のダッシュボード", () => {
-  test("最初にトークンと大きさを送り、あとは入力と大きさの変更", async () => {
+  test("最初にトークンだけを送り、あとは mado の JSON を受け取る", async () => {
     const ws = new FakeSocket();
     let url = "";
     const opening = DashboardSession.open(
       "wss://md.example.com/ws/talos",
       "tok",
-      120,
-      40,
       (u) => {
         url = u;
         return ws;
@@ -53,68 +58,65 @@ describe("Talos のダッシュボード", () => {
     ws.fire("open");
     const dash = await opening;
     expect(url).toBe("wss://md.example.com/ws/talos");
-    expect(ws.binaryType).toBe("arraybuffer");
-    expect(ws.sent[0]).toBe('{"token":"tok","cols":120,"rows":40}');
+    expect(ws.sent).toEqual(['{"token":"tok"}']);
 
-    dash.send(new Uint8Array([0x71]));
-    dash.resize(100, 30);
-    expect(ws.sent[1]).toEqual(new Uint8Array([0x71]));
-    expect(ws.sent[2]).toBe('{"cols":100,"rows":30}');
+    const got: TalosMessage[] = [];
+    dash.onMessage = (m) => got.push(m);
+    ws.fire("message", {
+      data: '{"t":"stat","now":100,"hostname":"z440"}',
+    });
+    ws.fire("message", {
+      data: '{"t":"log","source":"kernel","lines":["a"],"reset":true}',
+    });
+    ws.fire("message", { data: '{"t":"error","reason":"unreachable"}' });
+    // 読めないもの・知らない形・バイナリは読み飛ばす
+    ws.fire("message", { data: "not json" });
+    ws.fire("message", { data: '{"t":"other"}' });
+    ws.fire("message", { data: new ArrayBuffer(2) });
+    expect(got.map((m) => m.t)).toEqual(["stat", "log", "error"]);
 
-    const got: number[] = [];
-    dash.onData = (b) => got.push(...b);
-    ws.fire("message", { data: new Uint8Array([1, 2]).buffer });
-    // テキストのメッセージは画面に出さない
-    ws.fire("message", { data: "x" });
-    expect(got).toEqual([1, 2]);
-
-    ws.fire("close", { reason: "exited 0" });
-    expect(await dash.done).toBe("exited 0");
-    // 閉じたあとは送らない
-    dash.send(new Uint8Array([0x71]));
-    expect(ws.sent.length).toBe(3);
+    ws.fire("close", { reason: "" });
+    expect(await dash.done).toBe("");
+    dash.close();
+    expect(ws.closed).toBe(true);
   });
 
   test("つながらなければ失敗する", async () => {
     const ws = new FakeSocket();
-    const opening = DashboardSession.open(
-      "wss://x/ws/talos",
-      "t",
-      80,
-      24,
-      () => ws,
-    );
+    const opening = DashboardSession.open("wss://x/ws/talos", "t", () => ws);
     ws.fire("error");
     await expect(opening).rejects.toThrow("cannot open");
   });
 
-  test("メッセージの形はコマンドを含まない", () => {
-    // ブラウザが送れるのはトークンと大きさだけ(コマンドや引数は mado.json で決まる)
-    expect(Object.keys(JSON.parse(helloMessage("t", 1, 2)))).toEqual([
-      "token",
-      "cols",
-      "rows",
-    ]);
-    expect(Object.keys(JSON.parse(resizeMessage(1, 2)))).toEqual([
-      "cols",
-      "rows",
-    ]);
+  test("ブラウザが送るのはトークンだけ", () => {
+    // 読む先と鍵は mado.json で決まり、ブラウザは選べない
+    expect(Object.keys(JSON.parse(helloMessage("t")))).toEqual(["token"]);
   });
 
-  test("閉じた理由を次にすることが分かる文にする", () => {
-    expect(explainDashboardError("exited 0")).toBe(
-      "ダッシュボードを終了しました",
-    );
-    expect(explainDashboardError("exited 1")).toContain("終了コード 1");
-    expect(explainDashboardError("talosctl not found")).toContain(
-      "talos の先の talosctl",
-    );
+  test("形の違うメッセージは受け取らない", () => {
+    expect(parseMessage('{"t":"stat"}')).toBeUndefined();
+    expect(
+      parseMessage('{"t":"log","source":"other","lines":[]}'),
+    ).toBeUndefined();
+    expect(parseMessage('{"t":"error"}')).toBeUndefined();
+    expect(parseMessage("null")).toBeUndefined();
+    expect(parseMessage(1)).toBeUndefined();
+  });
+
+  test("閉じた理由と読めない理由を、次にすることが分かる文にする", () => {
+    expect(explainDashboardError("")).toBe("ダッシュボードを閉じました");
     expect(explainDashboardError("talosconfig unreadable")).toContain(
       "talosconfig の場所",
     );
+    expect(explainDashboardError("key not supported")).toContain("Linux");
     expect(explainDashboardError("token rejected")).toContain("mado.json");
-    expect(explainDashboardError("")).toBe("ダッシュボードを終了しました");
-    expect(explainDashboardError("something else")).toBe("something else");
+    expect(explainDashboardError("busy")).toContain("多すぎます");
+    expect(explainTalosError("unreachable")).toContain("届きません");
+    expect(explainTalosError("tls failed", "certificate has expired")).toBe(
+      "Talos の証明書を確かめられません(certificate has expired)。talosconfig と node のアドレスを確かめてください",
+    );
+    expect(explainTalosError("permission denied")).toContain("os:operator");
+    expect(explainTalosError("something", "x")).toBe("something: x");
   });
 
   test("電源の操作の結果を文にする", () => {
@@ -131,27 +133,29 @@ describe("Talos のダッシュボード", () => {
     expect(
       explainPowerResult(shutdown, {
         ok: false,
-        reason: "exited 1",
-        detail: "rpc error: code = PermissionDenied desc = not authorized",
+        reason: "permission denied",
+        detail: "Shutdown: not authorized",
       }).text,
     ).toContain("os:operator");
     expect(
       explainPowerResult(reboot, {
         ok: false,
-        reason: "exited 1",
-        detail: "connection refused",
+        reason: "api error",
+        detail: "Reboot: something",
       }),
     ).toEqual({
-      text: "再起動できませんでした: connection refused",
+      text: "再起動できませんでした: Reboot: something",
       kind: "error",
     });
     expect(
-      explainPowerResult(reboot, { ok: false, reason: "talosctl not found" })
-        .text,
-    ).toContain("talosctl が見つかりません");
+      explainPowerResult(reboot, { ok: false, reason: "unreachable" }).text,
+    ).toContain("届きません");
     expect(
       explainPowerResult(reboot, { ok: false, reason: "busy" }).text,
     ).toContain("ほかの電源の操作");
+    expect(
+      explainPowerResult(reboot, { ok: false, reason: "timeout" }).text,
+    ).toContain("60 秒");
   });
 
   test("期限が近いか切れていれば知らせる", () => {
@@ -167,5 +171,47 @@ describe("Talos のダッシュボード", () => {
       kind: "warn",
     });
     expect(expiryNote(days(-1), now)?.kind).toBe("error");
+  });
+
+  test("数の書き方", () => {
+    expect(formatBytes(32 * 2 ** 30)).toBe("32.0 GiB");
+    expect(formatBytes(512 * 2 ** 20)).toBe("512 MiB");
+    expect(formatUptime(3 * 86_400 + 4 * 3600 + 59)).toBe("3 日 4 時間");
+    expect(formatUptime(2 * 3600 + 5 * 60)).toBe("2 時間 5 分");
+    expect(formatUptime(59)).toBe("0 分");
+    expect(formatPercent(undefined)).toBe("—");
+    expect(formatPercent(12.34)).toBe("12.3%");
+  });
+
+  test("サービスは困っているものを上に、あとは名前の順", () => {
+    const s = (
+      id: string,
+      state: string,
+      health: TalosService["health"],
+    ): TalosService => ({ id, state, health });
+    const ranked = rankServices([
+      s("kubelet", "Running", "ok"),
+      s("apid", "Running", "ok"),
+      s("etcd", "Running", "fail"),
+      s("udevd", "Failed", "unknown"),
+      s("cri", "Running", "unknown"),
+    ]);
+    expect(ranked.map((x) => x.id)).toEqual([
+      "etcd",
+      "udevd",
+      "apid",
+      "cri",
+      "kubelet",
+    ]);
+  });
+
+  test("ログは上限まで溜め、つなぎ直したら消す", () => {
+    const b = new LogBuffer(3);
+    b.push({ t: "log", source: "kernel", lines: ["1", "2"] });
+    b.push({ t: "log", source: "kernel", lines: ["3", "4"] });
+    expect(b.text).toBe("2\n3\n4");
+    b.push({ t: "log", source: "kernel", lines: ["5"], reset: true });
+    expect(b.text).toBe("5");
+    expect(b.length).toBe(1);
   });
 });

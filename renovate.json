@@ -13,14 +13,6 @@
   ],
   "packageRules": [
     {
-      "description": "Dockerfile の talosctl はノードの Talos と揃える (gitops の Talos の版の PR と同じころに当てる) ので自動ではマージしない。版は semver で比べる (既定の semver-coerced は alpha・beta の違いを見ない)。talosctl のイメージには開発版のタグ (v1.15.0-alpha.2-9-g567501669) もあるので、正式な版・alpha・beta・rc だけを許す",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/siderolabs/talosctl"],
-      "versioning": "semver",
-      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+(-(alpha|beta|rc)\\.\\d+)?$/",
-      "automerge": false
-    },
-    {
       "description": "web/web.targets のものは integrity と sha256 を Renovate が書き換えられず、ビルドか lint が落ちる (README の「版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない。tsc は 7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["typescript"],
