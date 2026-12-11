@@ -10,3 +10,6 @@ RUN apt-get update \
  && apt-get update \
  && apt-get install -y --no-install-recommends libmsquic \
  && rm -rf /var/lib/apt/lists/*
+# root のまま: マウントした /src に前の回の root のもの (server/bin・obj・.ca.crt) があり、uid を替えると上書きできない
+# trivy:ignore:DS-0002
+USER root
