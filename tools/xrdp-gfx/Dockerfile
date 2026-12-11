@@ -35,4 +35,7 @@ COPY gfx.toml /etc/xrdp/gfx.toml
 COPY start.sh /start.sh
 RUN chmod +x /start.sh
 EXPOSE 3389
+# root のまま: xrdp-sesman が PAM でログインさせ、利用者ごとに X を起こす
+# trivy:ignore:DS-0002
+USER root
 CMD ["/start.sh"]
