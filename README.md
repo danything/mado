@@ -100,7 +100,7 @@ IdP には戻り先として `https://<host>/callback` を登録する。Entra I
 ## コンテナで動かす
 
 Linux のコンテナで、TLS を受けるリバースプロキシ(Kubernetes の Gateway など)の後ろに置ける。イメージはリリースごとに
-`ghcr.io/danything/mado:<タグ>`(linux/amd64、Native AOT、distroless の `runtime-deps:*-chiseled`、利用者は uid 1654)。
+`ghcr.io/danything/mado:<タグ>`(linux/amd64、Native AOT、distroless(Ubuntu の Chisel で `runtime-deps:*-chiseled` と同じ中身をビルドのたびに切り出す)、利用者は uid 1654)。
 出どころは `gh attestation verify oci://ghcr.io/danything/mado:<タグ> --repo danything/mado` で確かめられる。
 
 - 設定は `/etc/mado/mado.json` を読む(ConfigMap を置く)。`"tls": "proxy"` と `"listen": { "http": 8080 }` にする。
