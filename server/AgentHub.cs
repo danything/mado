@@ -97,7 +97,7 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
             {
                 await now.Send(message, ct);
             }
-            ws =await p.Opened.Task.WaitAsync(wait, ct);
+            ws = await p.Opened.Task.WaitAsync(wait, ct);
         }
         catch (Exception e) when (e is TimeoutException or WebSocketException or IOException or ObjectDisposedException)
         {
