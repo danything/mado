@@ -60,6 +60,31 @@ public class ConfigTests
     }
 
     [Test]
+    [Arguments("", "stun:stun.cloudflare.com:3478")]
+    [Arguments(", \"stun\": \"stun:stun.l.google.com:19302\"", "stun:stun.l.google.com:19302")]
+    [Arguments(", \"stun\": [\"stun:a.example\", \"stun:[2001:db8::1]:3478\", \"stun:192.0.2.1:3478\"]", "stun:a.example stun:[2001:db8::1]:3478 stun:192.0.2.1:3478")]
+    [Arguments(", \"stun\": \"\"", "")]
+    [Arguments(", \"stun\": []", "")]
+    public async Task stun_の既定は_Cloudflare_で空なら使わない(string extra, string want)
+    {
+        await Assert.That(string.Join(' ', Load($"{{ {Base}{extra} }}").Stun!)).IsEqualTo(want);
+    }
+
+    [Test]
+    [Arguments("\"turn:t.example:3478\"")]
+    [Arguments("\"stun:\"")]
+    [Arguments("\"stun:a.example:99999\"")]
+    [Arguments("\"stun:a b\"")]
+    [Arguments("\"stun:[::1\"")]
+    [Arguments("[1]")]
+    [Arguments("1")]
+    public async Task stun_の間違いは起動時に止める(string bad)
+    {
+        var e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"stun\": {bad} }}"));
+        await Assert.That(e.Message).Contains("stun");
+    }
+
+    [Test]
     public async Task tls_が_off_なら_webtransport_は使わない()
     {
         await Assert.That(Load($"{{ {Base}, \"tls\": \"off\" }}").WebTransportPort).IsEqualTo(0);

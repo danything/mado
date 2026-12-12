@@ -92,6 +92,7 @@ MSI を先に入れてもいい。設定が無いとサービスの起動に失�
 | `update`       | 自動更新。既定は `{ "enabled": true, "check_hours": 6, "repo": "danything/mado" }`                                                                                                                                                                                                                                                                                                                  |
 | `tls`          | `"proxy"` は前に置いたリバースプロキシが https を受けるとき。ACME を使わず `listen.http` の http だけで待ち受け、外向きの origin は `https://<host>`(Cookie は Secure)。`"off"` は TLS も ACME も使わず http(localhost で試すとき用)                                                                                                                                                                |
 | `webtransport` | WebTransport の UDP の port。既定は `tls` が `acme` のとき https と同じ port(443)。`{ "port": 8443 }` で変え、`false` か port `0` で使わない。msquic が読めないときや UDP で待ち受けられないときは、ログに書いて WebSocket だけで動く                                                                                                                                                               |
+| `stun`         | エージェントの先の WebRTC に使う STUN。ブラウザとエージェントの両方に渡す。既定は `"stun:stun.cloudflare.com:3478"`。配列で複数、`""` か `[]` で使わない(同じ網の中の候補だけ)。TURN は使わない                                                                                                                                                                                                     |
 
 IdP には戻り先として `https://<host>/callback` を登録する。Entra ID ならアプリロールを作ってユーザーに割り当て、その値を `required_role` に書く。
 `/logout` は mado のセッションの Cookie を消すだけで、IdP からはログアウトしない。画面の「ログアウト」は、`/logout` に移る前に、その端末に保存したパスワードと鍵を消す([docs/amt.md](docs/amt.md#ユーザー名とパスワードの保存))。
@@ -101,7 +102,8 @@ IdP には戻り先として `https://<host>/callback` を登録する。Entra I
 ## エージェント
 
 mado から TCP で届かない PC(CGNAT の回線の先など)は、PC に `mado-agent` を入れる。受けの口は開けず、PC から mado の `/agent` に WebSocket を張りっぱなしにする。
-ブラウザが先を選ぶと、mado は今の `/ws`・`/wt` の中継をエージェントへ回し、エージェントが自分の `127.0.0.1` の RDP へつなぐ。画面からは RDP の先と同じに見える。
+ブラウザが先を選ぶと、まず WebRTC の DataChannel でエージェントと直接つなぐ(mado は offer と answer を回すだけ。設定の `stun`)。5 秒で開かなければ、mado が今の `/ws`・`/wt` の中継をエージェントへ回す。
+どちらもエージェントが自分の `127.0.0.1` の RDP へつなぎ、画面からは RDP の先と同じに見える(診断の「中継:」に `WebRTC` か `WebTransport`・`WebSocket` と出る)。
 エージェントがつながっていなければ「エージェントが mado につながっていない」と出る。仕組みは [docs/agent.md](docs/agent.md)。
 
 1. [リリース](https://github.com/danything/mado/releases)の `mado-agent.msi` を PC に入れる。サービス `mado-agent` ができる(`C:\ProgramData\mado-agent` は SYSTEM と Administrators だけが読める)
@@ -112,6 +114,7 @@ mado から TCP で届かない PC(CGNAT の回線の先など)は、PC に `mad
 
 鍵は SHA-256 だけを mado に書く。漏れたら `keygen --force` で作り直し、`key_sha256` を替える。同じ名前で 2 本目がつながると古いほうを切る。
 ログは `C:\ProgramData\mado-agent\logs\mado-agent.log`。自動更新はまだ無いので、新しい `mado-agent.msi` を手で入れる。
+WebRTC には MSI が入れる `datachannel.dll`([libdatachannel](https://github.com/paullouisageneau/libdatachannel)、MPL-2.0)を使う。読めなければログに書き、mado の中継だけで動く。
 
 ## コンテナで動かす
 
@@ -199,7 +202,7 @@ exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-lat
 #### 版上げ
 
 版は Renovate が上げるが、integrity と sha256 は書き換えられないので、版上げの PR はビルドか lint で落ちる(どれも別の PR になり、自動ではマージしない)。
-新しい版の値を `web/web.targets` に入れて、PR の枝に push する。CI のエラーに出る「取れたもの」が linux-x64 の値と同じなのも確かめる。
+新しい版の値を `web/web.targets`(libdatachannel は `agent/libdatachannel.targets`)に入れて、PR の枝に push する。CI のエラーに出る「取れたもの」が linux-x64 の値と同じなのも確かめる。
 
 ```shell
 curl -s https://registry.npmjs.org/@xterm/xterm/<版> | grep -o '"integrity":"[^"]*"'   # addon-fit・Blades も同じ
@@ -207,6 +210,7 @@ for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
   echo "$p $(curl -s https://registry.npmjs.org/@typescript/typescript-$p/<版> | grep -o '"integrity":"[^"]*"')"
 done
 gh release view oxlint_v<版> -R oxc-project/oxc --json assets -q '.assets[] | "\(.name) \(.digest)"'   # oxfmt は oxfmt_v<版>
+gh release view v<版> -R paullouisageneau/libdatachannel --json assets -q '.assets[] | "\(.name) \(.digest)"'   # windows-x64 の zip とソースの zip
 ```
 
 - 使うのは x86_64 と aarch64 の `unknown-linux-gnu`・`pc-windows-msvc`・`apple-darwin`
@@ -214,4 +218,4 @@ gh release view oxlint_v<版> -R oxc-project/oxc --json assets -q '.assets[] | "
 
 ## ライセンス
 
-AGPL-3.0。Blades CSS と xterm.js は MIT。`web/amt/ider.ts` は Intel の UI Toolkit(Apache-2.0)を元にしている(出典はファイルの頭)。`server/talos/proto/` は siderolabs/talos の `api/` から使う分だけを写したもの(MPL-2.0。各ファイルの頭に元の場所)。
+AGPL-3.0。Blades CSS と xterm.js は MIT。エージェントの MSI に入れる libdatachannel(`datachannel.dll`)は MPL-2.0(ソースは https://github.com/paullouisageneau/libdatachannel 、中の OpenSSL は Apache-2.0)。`web/amt/ider.ts` は Intel の UI Toolkit(Apache-2.0)を元にしている(出典はファイルの頭)。`server/talos/proto/` は siderolabs/talos の `api/` から使う分だけを写したもの(MPL-2.0。各ファイルの頭に元の場所)。

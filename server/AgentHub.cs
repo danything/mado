@@ -15,14 +15,19 @@ namespace Mado;
 /// 3. 受けた RDCleanPath の要求をそのままエージェントに送り、あとは両側をつなぐ。RDP との X.224 と TLS はエージェントがする
 ///
 /// 鍵は SHA-256 だけを設定に書き、比べるときも時間が中身に左右されないようにする。鍵はログに出さない
+///
+/// WebRTC(docs/agent.md の「流れ」)は Offer。ブラウザの offer を /agent で送り、同じ /agent で answer が返るのを待つ。
+/// answer の id は、その offer を送ったエージェントからのものだけを受ける。SDP(ICE の pwd が入る)はログに出さない
 /// </summary>
-internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> log, TimeSpan? relayWait = null)
+internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> log, TimeSpan? relayWait = null, TimeSpan? answerWait = null)
 {
     public static readonly TimeSpan RelayWait = TimeSpan.FromSeconds(10);
 
     readonly TimeSpan wait = relayWait ?? RelayWait;
+    readonly TimeSpan answerTimeout = answerWait ?? AgentProtocol.AnswerWait;
     readonly ConcurrentDictionary<string, Control> controls = new();
     readonly ConcurrentDictionary<string, PendingRelay> pending = new();
+    readonly ConcurrentDictionary<string, (string Agent, TaskCompletionSource<RtcAnswer> Answer)> offers = new();
 
     /// <summary>名乗りを確かめる。name は X-Mado-Agent、authorization は "Bearer &lt;鍵の base64&gt;"。だめなら null</summary>
     public Target? Authenticate(string? name, string? authorization)
@@ -40,10 +45,13 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
 
     public bool IsOnline(string name) => controls.ContainsKey(name);
 
-    /// <summary>/agent の 1 本。閉じるまで返らない。同じ名前で前からつながっている 1 本は閉じる</summary>
-    public async Task RunControl(Target agent, WebSocket ws, CancellationToken ct)
+    /// <summary>
+    /// /agent の 1 本。閉じるまで返らない。同じ名前で前からつながっている 1 本は閉じる。
+    /// rtc はエージェントが WebRTC に答えられるとき(AgentProtocol.FeaturesHeader に rtc がある)
+    /// </summary>
+    public async Task RunControl(Target agent, WebSocket ws, CancellationToken ct, bool rtc = false)
     {
-        using var me = new Control(ws, ct);
+        using var me = new Control(ws, rtc, ct);
         Control? old = null;
         controls.AddOrUpdate(agent.Name, me, (_, prev) =>
         {
@@ -54,11 +62,24 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         old?.Stop();
         try
         {
-            // エージェントからは何も送られてこない(ping は WebSocket が答える)。閉じるまで読み捨てる
-            var buf = new byte[1024];
-            while ((await ws.ReceiveAsync(buf, me.Token)).MessageType != WebSocketMessageType.Close) { }
+            // エージェントから来るのは offer への answer だけ(ping は WebSocket が答える)
+            var buf = new byte[4096];
+            var msg = new MemoryStream();
+            while (true)
+            {
+                var r = await ws.ReceiveAsync(buf, me.Token);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                msg.Write(buf, 0, r.Count);
+                if (msg.Length > AgentProtocol.MaxMessage) throw new IOException("エージェントからのメッセージが大きすぎる");
+                if (!r.EndOfMessage) continue;
+                if (r.MessageType == WebSocketMessageType.Text) Answered(agent, msg.GetBuffer().AsSpan(0, (int)msg.Length));
+                msg.SetLength(0);
+            }
         }
-        catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException or ObjectDisposedException) { }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            if (e is IOException) log($"agent {agent.Name}: {e.Message}");
+        }
         finally
         {
             controls.TryRemove(KeyValuePair.Create(agent.Name, me));
@@ -89,14 +110,7 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         WebSocket ws;
         try
         {
-            var message = JsonSerializer.Serialize(new AgentMessage(id), AgentJson.Default.AgentMessage);
-            try { await control.Send(message, ct); }
-            // ちょうどつなぎ直したところなら、新しい 1 本で送り直す
-            catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException
-                && controls.TryGetValue(target.Name, out var now) && now != control)
-            {
-                await now.Send(message, ct);
-            }
+            await SendTo(target.Name, control, JsonSerializer.Serialize(new AgentMessage(id), AgentJson.Default.AgentMessage), ct);
             ws = await p.Opened.Task.WaitAsync(wait, ct);
         }
         catch (Exception e) when (e is TimeoutException or WebSocketException or IOException or ObjectDisposedException)
@@ -137,13 +151,72 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         return true;
     }
 
-    /// <summary>/agent の 1 本。送るのは 1 つずつ(WebSocket は同時に送れない)</summary>
-    sealed class Control(WebSocket ws, CancellationToken ct) : IDisposable
+    /// <summary>
+    /// ブラウザの offer をエージェントに送り、answer を待つ(POST /api/rtc/&lt;先&gt;)。
+    /// エージェントがいなければ 503、WebRTC に答えられない古いエージェントなら 501、answer が来なければ 504、作れなければ 502
+    /// </summary>
+    public async Task<RtcResult> Offer(Target target, string sdp, IReadOnlyList<string> stun, CancellationToken ct)
+    {
+        if (target.Kind != TargetKind.Agent) return new(404, Error: "エージェントの先ではない");
+        if (!controls.TryGetValue(target.Name, out var control)) return new(503, Error: "エージェントが mado につながっていない");
+        if (!control.Rtc) return new(501, Error: "エージェントが古く、WebRTC に答えられない");
+        var id = Oidc.RandomToken(16);
+        var answer = new TaskCompletionSource<RtcAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        offers[id] = (target.Name, answer);
+        try
+        {
+            var message = JsonSerializer.Serialize(new AgentMessage(Rtc: new RtcOffer(id, sdp, [.. stun])), AgentJson.Default.AgentMessage);
+            await SendTo(target.Name, control, message, ct);
+            var a = await answer.Task.WaitAsync(answerTimeout, ct);
+            return a.Sdp is { Length: > 0 } s ? new(200, s) : new(502, Error: a.Error ?? "エージェントが answer を作れない");
+        }
+        catch (TimeoutException)
+        {
+            return new(504, Error: "エージェントが answer を返さない");
+        }
+        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
+        {
+            return new(503, Error: "エージェントに offer を送れない");
+        }
+        finally
+        {
+            offers.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>/agent で来た answer を、待っている offer に渡す。ほかのエージェントに出した id や、待ち終えた id は捨てる</summary>
+    void Answered(Target agent, ReadOnlySpan<byte> json)
+    {
+        AgentReply? reply;
+        try { reply = JsonSerializer.Deserialize(json, AgentJson.Default.AgentReply); }
+        catch (JsonException)
+        {
+            log($"agent {agent.Name}: 読めないメッセージ");
+            return;
+        }
+        if (reply?.Answer is { Id: { } id } a && offers.TryGetValue(id, out var o) && o.Agent == agent.Name)
+            o.Answer.TrySetResult(a);
+    }
+
+    /// <summary>/agent で送る。ちょうどつなぎ直したところなら、新しい 1 本で送り直す</summary>
+    async Task SendTo(string name, Control control, string message, CancellationToken ct)
+    {
+        try { await control.Send(message, ct); }
+        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException
+            && controls.TryGetValue(name, out var now) && now != control)
+        {
+            await now.Send(message, ct);
+        }
+    }
+
+    /// <summary>/agent の 1 本。送るのは 1 つずつ(WebSocket は同時に送れない)。rtc は WebRTC に答えられるか</summary>
+    sealed class Control(WebSocket ws, bool rtc, CancellationToken ct) : IDisposable
     {
         readonly CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         readonly SemaphoreSlim gate = new(1, 1);
 
         public CancellationToken Token => cts.Token;
+        public bool Rtc => rtc;
 
         public async Task Send(string text, CancellationToken ct)
         {
@@ -178,5 +251,49 @@ internal sealed class PendingRelay(string agent)
     {
         if (!Opened.TrySetResult(ws)) return;
         await Done.Task;
+    }
+}
+
+/// <summary>AgentHub.Offer の結果。200 なら Sdp が answer、ほかは Error に理由(ブラウザに返す)</summary>
+internal sealed record RtcResult(int Status, string? Sdp = null, string? Error = null);
+
+/// <summary>
+/// ブラウザの offer の候補を絞る。エージェントは offer の候補へ ICE の確かめ(STUN)を打つので、ログインした人が
+/// エージェントの PC の中(loopback)や同じリンク(link-local・multicast)へ UDP を打たせられないようにする。
+/// 家の網の住所(10/8 など)は、ブラウザとエージェントが同じ網にいるときに要るので残す。数は MaxCandidates まで
+/// </summary>
+internal static class RtcCandidates
+{
+    public const int MaxCandidates = 20;
+
+    public static string Filter(string sdp)
+    {
+        var lines = sdp.Split('\n');
+        var kept = new List<string>(lines.Length);
+        var count = 0;
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("a=candidate:", StringComparison.Ordinal) && (!Allowed(line.TrimEnd('\r')) || ++count > MaxCandidates)) continue;
+            kept.Add(line);
+        }
+        return string.Join('\n', kept);
+    }
+
+    /// <summary>a=candidate:&lt;foundation&gt; &lt;component&gt; &lt;transport&gt; &lt;priority&gt; &lt;address&gt; &lt;port&gt; typ …。address は IP か mDNS の名前</summary>
+    static bool Allowed(string line)
+    {
+        var f = line.Split(' ');
+        if (f.Length < 8 || f[6] != "typ") return false;
+        if (!System.Net.IPAddress.TryParse(f[4], out var ip)) return f[4].EndsWith(".local", StringComparison.OrdinalIgnoreCase);
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal) return false;
+        if (ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any)) return false;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            // 0/8、169.254/16(link-local)、224/4(multicast)と 240/4(予約・broadcast)
+            if (b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224) return false;
+        }
+        return true;
     }
 }

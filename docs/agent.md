@@ -1,6 +1,6 @@
 # エージェント(WebRTC で家の外の PC に入る)
 
-**状態: 「mado の中継」の道まで作った(1 段目)。WebRTC(`POST /api/rtc`、DataChannel、libdatachannel、設定の `stun`)とエージェントの自動更新はまだ。**
+**状態: WebRTC(2 段目)まで作った。エージェントの自動更新はまだ。**
 
 mado から TCP で届かない PC(CGNAT の回線の先など)に、受けの口を開けずに入る。
 PC には小さなエージェントだけを入れる。ログインとつなぎ始めは mado(今は Z440 のクラスタの `md.doany.io`)がする。
@@ -25,16 +25,19 @@ RDP のバイトは、ブラウザとエージェントが WebRTC の DataChanne
 2. ブラウザはいつもどおりログインし、種類 `agent` の先を選ぶ。設定の STUN(既定 `stun:stun.cloudflare.com:3478`。アカウントは要らず、RDP のバイトは通らない)で
    `RTCPeerConnection` を作って offer を作り、ICE の候補が揃うのを待つ(trickle にしない)
 3. ブラウザは offer を `POST /api/rtc/<先>` に送る。mado は今の `/ws` と同じく Origin・ログイン・先の種類(`agent`)を確かめ、offer と設定の STUN をエージェントに渡す(エージェントも CGNAT の内側なので、自分の外の住所の候補が要る)
-4. エージェントは answer を作り、候補が揃ってから mado に返す。mado はそれをブラウザへの応答で返す。15 秒で諦める
+   mado は offer の候補のうち loopback・link-local・multicast・未指定の住所を落とし、20 までにする(エージェントの PC の中や同じリンクへ ICE の確かめを打たせない。家の網の住所は、同じ網からつなぐときに要るので残す)。
+   offer と answer は `/agent` の同じ WebSocket で `{"rtc":{"id","sdp","stun"}}` と `{"answer":{"id","sdp"}}`(作れなければ `"error"`)。answer の id は offer を送ったエージェントからのものだけ受ける。
+   エージェントは `/agent` を張るときに `X-Mado-Agent-Features: rtc` を付ける(libdatachannel を読めたときだけ)。無ければ mado は offer を送らずに 501 を返し、ブラウザはすぐ中継に移る
+4. エージェントは answer を作り、候補が揃ってから mado に返す。mado はそれをブラウザへの応答で返す。15 秒で諦める(候補を集めるのはどちらも 5 秒で切り、揃わなくても集まった分で送る。エージェントは STUN の候補が来たら 0.3 秒後に送る)
 5. DataChannel `rdp`(順序あり・再送あり)が開いたら、ブラウザはそこに RDCleanPath の要求を送り、エージェントは今の `Relay.Run` と同じことをする。
    RDP に TCP でつなぎ、X.224、TLS、証明書を RDCleanPath の応答で返し、そのまま流す。
    DataChannel は DTLS の指紋で offer を作ったブラウザに結びつくので、エージェントは answer した PeerConnection ごとに `rdp` を 1 本だけ受け、proxy_auth は見ない
-6. **answer から 5 秒で DataChannel が開かなければ、mado の中継に切り替える**(下の「mado の中継」)。3〜4 で失敗したときも同じ
+6. **answer から 5 秒で DataChannel が開かなければ、mado の中継に切り替える**(下の「mado の中継」)。3〜4 で失敗したときも同じ。トークンは WebRTC では使わないので、取り直さずに中継に使う
 
 - エージェントがつなぐのは自分の `127.0.0.1:3389` だけ(設定で port だけ変えられる)。ブラウザからは宛先を選べない
 - RDP サーバーの証明書は今と同じくブラウザが覚えて比べる(trust on first use)。mado かエージェントが乗っ取られても、覚えた証明書と違う相手には CredSSP を渡さない
 - DataChannel は 1 つのメッセージを 16 KiB までに切って送る(ブラウザの間で確実に通る大きさ)。受け手は `ChunkStream` で溜める。
-  送る側は `bufferedAmount` が閾値を超えたら low の通知を待つ(エージェントは `rtcSetBufferedAmountLowCallback`)。待たないと溜まり続け、ブラウザは channel を閉じる
+  送る側は `bufferedAmount` が閾値を超えたら low の通知を待つ(エージェントは `rtcSetBufferedAmountLowCallback`)。待たないと溜まり続け、ブラウザは channel を閉じる。閾値は 1 MiB、low は 256 KiB
 
 ## mado の中継
 
@@ -70,7 +73,7 @@ RDP のバイトは、ブラウザとエージェントが WebRTC の DataChanne
 | webrtc-rs                | Rust          | 5.2k   | v0.21.3(2026-12-07) | Apache-2.0                           | C の API が無く、包むのに Rust の層が要る                                                               |
 | str0m                    | Rust          | 0.7k   | 0.26.0              | MIT                                  | sans-IO で軽いが、同じく Rust の層が要る                                                                |
 
-libdatachannel はリリースの `datachannel.dll`(x64 で 1 つ、約 7 MB)を MSI に入れる。版は Renovate が上げ、取るときは sha256 を確かめる(`web/web.targets` と同じ形)。
+libdatachannel はリリースの `datachannel.dll`(x64 で 1 つ、約 7 MB)を MSI に入れる。版は Renovate が上げ、取るときは sha256 を確かめる(`agent/libdatachannel.targets`。`web/web.targets` と同じ形)。
 
 ## 作るもの
 
@@ -87,3 +90,8 @@ libdatachannel はリリースの `datachannel.dll`(x64 で 1 つ、約 7 MB)を
 - 画面を動画にして送ること(RDP をそのまま運ぶ。描くのは今どおりブラウザ)
 - TURN(mado の中継で足りる)
 - AMT・Talos の先をエージェントの向こうに置くこと(要るなら別に考える)
+
+## 試験で分かったこと
+
+- Chromium は host の候補を mDNS の名前(`.local`)で隠す。libdatachannel はそれを OS の名前解決で引くので、e2e の Linux のコンテナ(mDNS を引く仕組みが無い)では Chromium の `WebRtcHideLocalIpsWithMdns` を切る。本番は STUN の候補(外から見た住所)でつながる
+- エージェントは同時に 8 つまでの PeerConnection を持つ(1 つごとに UDP の口とスレッドを使う)。answer から 20 秒で DataChannel が来なければ捨てる

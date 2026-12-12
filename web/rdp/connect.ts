@@ -10,6 +10,7 @@ import { Bulk } from "./mppc.ts";
 import { identity } from "./ntlm.ts";
 import * as pdu from "./pdu.ts";
 import * as cleanpath from "./rdcleanpath.ts";
+import { openRtc, type RtcOptions } from "./rtc.ts";
 import { type Transport, WsStream, WtStream } from "./stream.ts";
 import * as x224 from "./x224.ts";
 
@@ -18,6 +19,11 @@ export type ConnectOptions = {
   url: string;
   /** mado の /wt(WebTransport)。あれば先に試し、だめなら黙って /ws を使う */
   wt?: string;
+  /**
+   * エージェントの先だけ。WebRTC の DataChannel で直接つなぐのを一番先に試す(web/rdp/rtc.ts)。
+   * 開かなければ /wt・/ws(mado の中継)に移る
+   */
+  rtc?: RtcOptions;
   /** /api/token でもらった使い捨てのトークン */
   token: string;
   /**
@@ -92,17 +98,19 @@ export type Session = {
   channelBulk?: Bulk;
 };
 
-export type TransportKind = "WebTransport" | "WebSocket";
+export type TransportKind = "WebRTC" | "WebTransport" | "WebSocket";
 
 /** WebTransport の ready を待つ時間。UDP が通らない回線では来ないので、短く切って WebSocket に移る */
 export const WT_TIMEOUT_MS = 1500;
 
 export type TransportOpeners = {
+  rtc?: (o: RtcOptions) => Promise<Transport>;
   wt?: (url: string, timeoutMs: number) => Promise<Transport>;
   ws: (url: string) => Promise<Transport>;
 };
 
 const defaultOpeners = (): TransportOpeners => ({
+  rtc: typeof RTCPeerConnection === "undefined" ? undefined : (o) => openRtc(o),
   wt:
     typeof WebTransport === "undefined"
       ? undefined
@@ -111,17 +119,30 @@ const defaultOpeners = (): TransportOpeners => ({
 });
 
 /**
- * 中継への道を開く。WebTransport が使えれば先に試し、開けなければ WebSocket にする。
+ * 中継への道を開く。エージェントの先なら WebRTC の DataChannel を一番先に試す(トークンは使わないので、だめでもそのまま次に使える)。
+ * WebTransport が使えれば次に試し、開けなければ WebSocket にする。
  * WebTransport には Cookie が付かないので、/wt?token= にトークンを付ける。サーバーは CONNECT でトークンを使い、
  * RDCleanPath の要求にも同じトークンを求める。WebSocket に移るときは、newToken があればトークンを取り直す。
  * 返す token は RDCleanPath の要求に入れるもの
  */
 export async function openTransport(
-  o: Pick<ConnectOptions, "url" | "wt" | "token" | "newToken" | "onLog">,
+  o: Pick<
+    ConnectOptions,
+    "url" | "wt" | "rtc" | "token" | "newToken" | "onLog"
+  >,
   openers: TransportOpeners = defaultOpeners(),
 ): Promise<{ stream: Transport; kind: TransportKind; token: string }> {
   const log = o.onLog ?? (() => {});
   let token = o.token;
+  if (o.rtc && openers.rtc) {
+    try {
+      return { stream: await openers.rtc(o.rtc), kind: "WebRTC", token };
+    } catch (e) {
+      log(
+        `WebRTC でつなげないので mado の中継にする (${e instanceof Error ? e.message : e})`,
+      );
+    }
+  }
   if (o.wt && openers.wt) {
     try {
       return {

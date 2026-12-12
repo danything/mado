@@ -6,19 +6,34 @@ using Microsoft.Extensions.Hosting;
 namespace Mado.Agent;
 
 /// <summary>
-/// mado の /agent に WebSocket を張りっぱなしにし、中継の依頼({"relay":"&lt;id&gt;"})が来たら /agent/relay/&lt;id&gt; を張って、
-/// その上で Relay.Run を動かす(つなぐ先は 127.0.0.1 の RDP に決まっている)。
-/// proxy_auth はここでは見ない。トークンは mado が確かめてから回してくる。
+/// mado の /agent に WebSocket を張りっぱなしにし、mado からの依頼に答える(docs/agent.md)。
+///   - 中継の依頼({"relay":"&lt;id&gt;"}): /agent/relay/&lt;id&gt; を張って、その上で Relay.Run を動かす
+///   - WebRTC の offer({"rtc":…}): libdatachannel で answer を作って /agent で返し、DataChannel `rdp` が開いたらその上で Relay.Run を動かす
+/// つなぐ先は 127.0.0.1 の RDP に決まっている。proxy_auth はここでは見ない(中継はトークンを mado が確かめてから回してくる。
+/// DataChannel は DTLS の指紋で offer を作ったブラウザに結びつき、offer はログインした人のものだけを mado が回してくる)。
 /// 切れたら 1 秒から倍々に、60 秒まで空けて張り直す。1 分より長くつながっていたら 1 秒に戻す
 /// </summary>
 internal sealed class AgentService(AgentConfig config, byte[] key, string version, Action<string> log) : BackgroundService
 {
     static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(60);
+    /// <summary>候補を集めるのを待つ時間。mado は answer を AgentProtocol.AnswerWait(15 秒)まで待つ</summary>
+    static readonly TimeSpan GatherTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>answer を返してから DataChannel が開くまで待つ時間。ブラウザは 5 秒で諦めて mado の中継に移る</summary>
+    static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>同時に持つ PeerConnection の数。1 つごとに UDP の口とスレッドを使う</summary>
+    const int MaxPeers = 8;
+
     readonly Target rdp = new("rdp", "127.0.0.1", config.RdpPort);
     readonly string auth = "Bearer " + Convert.ToBase64String(key);
+    /// <summary>libdatachannel を読めたか。読めなければ WebRTC は知らせず、mado の中継だけで動く</summary>
+    bool rtc;
+    int peers;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
+        var error = Rtc.Init(log);
+        rtc = error is null;
+        log(rtc ? "WebRTC: libdatachannel を読んだ" : $"WebRTC は使えない(mado の中継だけ): {error}");
         var delay = TimeSpan.FromSeconds(1);
         while (!stop.IsCancellationRequested)
         {
@@ -60,10 +75,21 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
     async Task RunControl(CancellationToken stop)
     {
         using var ws = Socket();
+        // WebRTC に答えられることを知らせる。無ければ mado は offer を送らない
+        if (rtc) ws.Options.SetRequestHeader(AgentProtocol.FeaturesHeader, "rtc");
         // 死んだ接続に気づけるよう、pong を待つ
         ws.Options.KeepAliveTimeout = AgentProtocol.KeepAlive;
         await ws.ConnectAsync(Url(AgentProtocol.Path), stop);
         log($"mado につながった({config.Server.Host}、{config.Name})");
+        // answer を返すのは offer ごとのタスクから。WebSocket は同時に送れないので 1 つずつ
+        using var gate = new SemaphoreSlim(1, 1);
+        async Task Reply(RtcAnswer answer)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new AgentReply(answer), AgentJson.Default.AgentReply);
+            await gate.WaitAsync(stop);
+            try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, stop); }
+            finally { gate.Release(); }
+        }
         var buf = new byte[4096];
         var msg = new MemoryStream();
         while (true)
@@ -75,14 +101,17 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
                 return;
             }
             msg.Write(buf, 0, r.Count);
-            // 依頼は小さい。大きすぎるものは捨てて切る
-            if (msg.Length > buf.Length) throw new IOException("mado からのメッセージが大きすぎる");
+            // 依頼は offer でも数 KB。大きすぎるものは捨てて切る
+            if (msg.Length > AgentProtocol.MaxMessage) throw new IOException("mado からのメッセージが大きすぎる");
             if (!r.EndOfMessage) continue;
             var text = Encoding.UTF8.GetString(msg.GetBuffer(), 0, (int)msg.Length);
             msg.SetLength(0);
             if (r.MessageType != WebSocketMessageType.Text) continue;
-            if (JsonSerializer.Deserialize(text, AgentJson.Default.AgentMessage)?.Relay is { Length: > 0 } id)
+            var m = JsonSerializer.Deserialize(text, AgentJson.Default.AgentMessage);
+            if (m?.Relay is { Length: > 0 } id)
                 _ = Task.Run(() => Relay(id, stop), stop);
+            else if (m?.Rtc is { Id.Length: > 0 } offer)
+                _ = Task.Run(() => Answer(offer, Reply, stop), stop);
         }
     }
 
@@ -108,6 +137,61 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
         finally
         {
             log("relay close");
+        }
+    }
+
+    /// <summary>
+    /// offer 1 つ。answer を返し、DataChannel `rdp` が開いたら、その上で RDCleanPath を受けて 127.0.0.1 の RDP へつなぐ。
+    /// 作れなければ理由を返す(ブラウザは mado の中継に移る)。SDP はログに出さない(ICE の pwd が入る)
+    /// </summary>
+    async Task Answer(RtcOffer offer, Func<RtcAnswer, Task> reply, CancellationToken stop)
+    {
+        RtcPeer? peer = null;
+        try
+        {
+            try
+            {
+                if (Interlocked.Increment(ref peers) > MaxPeers) throw new IOException($"WebRTC の接続が {MaxPeers} を超える");
+                if (!rtc) throw new IOException("libdatachannel を読めない");
+                peer = RtcPeer.Create(offer.Stun, log);
+                var sdp = await peer.Answer(offer.Sdp, GatherTimeout, stop);
+                await reply(new RtcAnswer(offer.Id, Sdp: sdp));
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log($"rtc: answer を作れない: {e.Message}");
+                try { await reply(new RtcAnswer(offer.Id, Error: e.Message)); }
+                catch (Exception e2) when (e2 is WebSocketException or IOException or ObjectDisposedException or OperationCanceledException) { }
+                return;
+            }
+            try
+            {
+                await peer.WaitOpen(OpenTimeout, stop);
+            }
+            catch (Exception e) when (e is TimeoutException or IOException)
+            {
+                log("rtc: DataChannel が開かない(ブラウザは mado の中継に移る)");
+                return;
+            }
+            log("rtc open");
+            await Mado.Relay.Run(peer, _ => rdp, log, stop);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+            log($"rtc ended: {e.Message}");
+        }
+        catch (Exception e)
+        {
+            log($"rtc error: {e.Message}");
+        }
+        finally
+        {
+            if (peer is not null)
+            {
+                peer.Dispose();
+                log("rtc close");
+            }
+            Interlocked.Decrement(ref peers);
         }
     }
 }

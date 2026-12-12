@@ -1,0 +1,62 @@
+<Project>
+  <!--
+    エージェントの WebRTC に使う libdatachannel(MPL-2.0、docs/agent.md の「エージェントの WebRTC」)。agent/MadoAgent.csproj が読む。
+    Windows の x64 向けのときだけ、GitHub のリリースの zip を 1 回だけ取り、リリースの digest(sha256)と合うのを確かめてから
+    datachannel.dll(OpenSSL を中に入れたもの)を取り出して mado-agent.exe の隣に置く。MSI(installer/mado-agent.wxs)にも入る。
+    取ったものはリポジトリの直下の obj/vendor/ に置き、確かめた印(verified)があれば 2 回目からは通信しない(web/web.targets と同じ)。
+    Linux(e2e)は OS に入れた libdatachannel.so を使う(tools/wt-e2e/Dockerfile がソースから作る)。
+    版は Renovate が上げる(renovate.json の customManagers)。sha256 は Renovate では上げられないので、版上げの PR はビルドが落ちる。
+    そのときは README の「版上げ」のとおり書き換える。
+  -->
+  <PropertyGroup>
+    <!-- renovate: datasource=github-releases depName=libdatachannel packageName=paullouisageneau/libdatachannel extractVersion=^v(?<version>.+)$ -->
+    <LibDataChannelVersion>0.25.0</LibDataChannelVersion>
+    <LibDataChannelSha256WinX64>sha256:9b7b0bc1446af329290adccde2bc17034991b09ec23321e64115ac8fd9330e52</LibDataChannelSha256WinX64>
+    <!-- ソース(サブモジュールごと)。e2e の Linux で作るときに tools/wt-e2e/agent.sh が読む -->
+    <LibDataChannelSha256Source>sha256:237bef682765b9cdc455b705618e2bae9468bb68673ce5c4b1c510dad978beff</LibDataChannelSha256Source>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <_LdcRepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</_LdcRepoRoot>
+    <_LdcName>libdatachannel-v$(LibDataChannelVersion)-windows-x64</_LdcName>
+    <_LdcDir>$(_LdcRepoRoot)obj/vendor/libdatachannel/$(LibDataChannelVersion)/win-x64/</_LdcDir>
+    <_LdcUrl>https://github.com/paullouisageneau/libdatachannel/releases/download/v$(LibDataChannelVersion)/$(_LdcName).zip</_LdcUrl>
+    <_LdcArchive>$(_LdcDir)$(_LdcName).zip</_LdcArchive>
+    <LibDataChannelDll>$(_LdcDir)$(_LdcName)/bin/datachannel.dll</LibDataChannelDll>
+    <!-- Windows の x64 向けのときだけ(RID が無ければ、ビルドしている PC が Windows の x64 のとき) -->
+    <WithLibDataChannel Condition="'$(RuntimeIdentifier)' == 'win-x64' or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64')">true</WithLibDataChannel>
+  </PropertyGroup>
+
+  <Target Name="FetchLibDataChannel" BeforeTargets="Build;Publish" Condition="'$(WithLibDataChannel)' == 'true'">
+    <PropertyGroup>
+      <_LdcStamp>$(_LdcDir)verified</_LdcStamp>
+      <_LdcVerified></_LdcVerified>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(_LdcStamp)" Condition="Exists('$(_LdcStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_LdcVerified" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_LdcNeedFetch>false</_LdcNeedFetch>
+      <_LdcNeedFetch Condition="'$(_LdcVerified)' != '$(LibDataChannelSha256WinX64)' Or !Exists('$(LibDataChannelDll)')">true</_LdcNeedFetch>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_LdcDir)" Condition="$(_LdcNeedFetch)" />
+    <DownloadFile Condition="$(_LdcNeedFetch)" SourceUrl="$(_LdcUrl)" DestinationFolder="$(_LdcDir)" Retries="3" />
+    <GetFileHash Condition="$(_LdcNeedFetch)" Files="$(_LdcArchive)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="_LdcHash" />
+    </GetFileHash>
+    <!-- 合わなければ展開する前に止める(取ったものは消す)。MSBuild の == は大文字と小文字を区別しない -->
+    <Delete Condition="$(_LdcNeedFetch) And 'sha256:$(_LdcHash)' != '$(LibDataChannelSha256WinX64)'" Files="$(_LdcArchive)" />
+    <Error Condition="$(_LdcNeedFetch) And 'sha256:$(_LdcHash)' != '$(LibDataChannelSha256WinX64)'" Text="$(_LdcName).zip が合いません。取れたもの: sha256:$(_LdcHash)、agent/libdatachannel.targets の値: $(LibDataChannelSha256WinX64)。版を上げたなら、GitHub のリリースの digest と取れたものが同じなのを確かめてから書き換える(README の「版上げ」)" />
+    <!-- System32 の tar(bsdtar)は zip も読める -->
+    <Exec Condition="$(_LdcNeedFetch)" Command="&quot;$(SystemRoot)\System32\tar.exe&quot; -xf &quot;$(_LdcName).zip&quot; $(_LdcName)/bin/datachannel.dll" WorkingDirectory="$(_LdcDir)" />
+    <Delete Condition="$(_LdcNeedFetch)" Files="$(_LdcArchive)" />
+    <WriteLinesToFile Condition="$(_LdcNeedFetch)" File="$(_LdcStamp)" Lines="$(LibDataChannelSha256WinX64)" Overwrite="true" />
+  </Target>
+
+  <Target Name="CopyLibDataChannelBuild" AfterTargets="Build" Condition="'$(WithLibDataChannel)' == 'true'">
+    <Copy SourceFiles="$(LibDataChannelDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyLibDataChannelPublish" AfterTargets="Publish" Condition="'$(WithLibDataChannel)' == 'true'">
+    <Copy SourceFiles="$(LibDataChannelDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="false" />
+  </Target>
+</Project>

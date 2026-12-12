@@ -1,5 +1,5 @@
-// mado の中継(/ws の WebSocket か /wt の WebTransport)を RDP のバイト列として読み書きする。
-// どちらもメッセージやかたまりの切れ目は RDP の PDU の切れ目と関係ない。届いたものを溜めておき、要る分だけ切り出す。
+// mado の中継(/ws の WebSocket か /wt の WebTransport)か、エージェントへの WebRTC の DataChannel を RDP のバイト列として読み書きする。
+// どれもメッセージやかたまりの切れ目は RDP の PDU の切れ目と関係ない。届いたものを溜めておき、要る分だけ切り出す。
 
 import { concat } from "./bytes.ts";
 
@@ -18,7 +18,7 @@ export interface Transport extends ByteStream {
   close(): void;
 }
 
-/** 届いたかたまりを溜めて、要る分だけ切り出す。WebSocket と WebTransport で共通 */
+/** 届いたかたまりを溜めて、要る分だけ切り出す。WebSocket・WebTransport・DataChannel で共通 */
 abstract class ChunkStream implements Transport {
   private chunks: Uint8Array[] = [];
   private have = 0;
@@ -225,5 +225,80 @@ export class WtStream extends ChunkStream {
     } catch {
       // もう閉じている
     }
+  }
+}
+
+/** DataChannel の 1 つのメッセージの大きさ。ブラウザの間で確実に通る(docs/agent.md) */
+export const RTC_CHUNK = 16 * 1024;
+/** bufferedAmount がこれを超えたら、送るのを止めて bufferedamountlow を待つ */
+export const RTC_HIGH_WATER = 1024 * 1024;
+/** bufferedamountlow が来る量 */
+export const RTC_LOW_WATER = 256 * 1024;
+
+/**
+ * エージェントへの WebRTC の DataChannel `rdp` 1 本(web/rdp/rtc.ts が開く)。
+ * 送るものは RTC_CHUNK ずつに切る。bufferedAmount が RTC_HIGH_WATER を超えたら手元に溜め、
+ * bufferedamountlow で続きを送る(待たずに送り続けると、ブラウザが溜めきれずに channel を閉じる)
+ */
+export class RtcStream extends ChunkStream {
+  private queue: Uint8Array[] = [];
+
+  constructor(
+    private pc: RTCPeerConnection,
+    private dc: RTCDataChannel,
+  ) {
+    super();
+    dc.binaryType = "arraybuffer";
+    dc.bufferedAmountLowThreshold = RTC_LOW_WATER;
+    dc.addEventListener("message", (e) => {
+      if (e.data instanceof ArrayBuffer) this.push(new Uint8Array(e.data));
+    });
+    dc.addEventListener("close", () =>
+      this.end(new StreamClosed("DataChannel closed")),
+    );
+    dc.addEventListener("error", () =>
+      this.end(new StreamClosed("DataChannel error")),
+    );
+    dc.addEventListener("bufferedamountlow", () => this.flush());
+    pc.addEventListener("connectionstatechange", () => {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed")
+        this.end(new StreamClosed(`WebRTC ${pc.connectionState}`));
+    });
+  }
+
+  /** 今は送れなければ手元に溜める(呼んだ側が後で中身を替えてもよいよう写す) */
+  write(b: Uint8Array): void {
+    if (this.closed) return;
+    for (let i = 0; i < b.length; i += RTC_CHUNK) {
+      const part = b.subarray(i, i + RTC_CHUNK);
+      if (this.queue.length === 0 && this.canSend()) this.send(part);
+      else this.queue.push(part.slice());
+    }
+  }
+
+  private canSend(): boolean {
+    return (
+      this.dc.readyState === "open" && this.dc.bufferedAmount <= RTC_HIGH_WATER
+    );
+  }
+
+  private send(part: Uint8Array): void {
+    try {
+      this.dc.send(part as Uint8Array<ArrayBuffer>);
+    } catch {
+      this.end(new StreamClosed("DataChannel send failed"));
+    }
+  }
+
+  private flush(): void {
+    while (this.queue.length > 0 && !this.closed && this.canSend())
+      this.send(this.queue.shift() as Uint8Array);
+  }
+
+  close(): void {
+    this.end(new StreamClosed("closed"));
+    this.queue = [];
+    this.dc.close();
+    this.pc.close();
   }
 }

@@ -1,9 +1,10 @@
 <!--
   mado-agent の MSI(docs/agent.md)。WiX v5 で作る。入れるものは次のとおり。
   - C:\Program Files\mado-agent\mado-agent.exe。.NET の Native AOT で、これ自体が Windows のサービスになる
+  - C:\Program Files\mado-agent\datachannel.dll。WebRTC の libdatachannel(MPL-2.0、ソースは https://github.com/paullouisageneau/libdatachannel)。mado-agent.exe が読む
   - サービス mado-agent。LocalSystem で自動起動し、落ちたら 5 秒後に起こし直す。引数で C:\ProgramData\mado-agent\agent.json を読む
   - C:\ProgramData\mado-agent。設定、鍵(DPAPI で保護したもの)、ログを置く。SYSTEM と Administrators だけが触れる
-  受けの口は開けない(mado へ外向きに張るだけ)ので、ファイアウォールの許可は足さない。
+  受けの口は開けない(mado へ外向きに張るだけ。WebRTC も UDP をこちらから打って穴を開ける)ので、ファイアウォールの許可は足さない。
 
   設定と鍵は MSI に入れない。入れたあと、管理者で agent.json を書き、`mado-agent keygen` で鍵を作ってから
   Restart-Service mado-agent する(README の「エージェント」)。設定が無いうちはサービスの起動が失敗するが、インストールは止まらない。
@@ -36,6 +37,10 @@
           <ServiceControl Id="AgentServiceStop" Name="mado-agent" Stop="both" Remove="uninstall" Wait="yes" />
           <ServiceControl Id="AgentServiceStart" Name="mado-agent" Start="install" Wait="no" />
         </Component>
+        <!-- libdatachannel。mado-agent.exe と同じときに入れ替える -->
+        <Component Id="DataChannel" Bitness="always64">
+          <File Id="DataChannelDll" Source="$(PublishDir)\datachannel.dll" KeyPath="yes" />
+        </Component>
       </Directory>
     </StandardDirectory>
 
@@ -52,6 +57,7 @@
 
     <Feature Id="Main">
       <ComponentRef Id="Service" />
+      <ComponentRef Id="DataChannel" />
       <ComponentRef Id="DataFolder" />
     </Feature>
   </Package>

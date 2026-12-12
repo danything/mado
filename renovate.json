@@ -3,9 +3,12 @@
   "extends": ["github>5ym/repo-config"],
   "customManagers": [
     {
-      "description": "web/web.targets の *Version (tsc・oxlint・oxfmt・xterm.js・addon-fit・Blades CSS)。ビルドと lint が npm か GitHub のリリースから取って integrity と照らす",
+      "description": "web/web.targets の *Version (tsc・oxlint・oxfmt・xterm.js・addon-fit・Blades CSS) と agent/libdatachannel.targets (libdatachannel)。ビルドと lint が npm か GitHub のリリースから取って integrity と照らす",
       "customType": "regex",
-      "managerFilePatterns": ["/^web/web\\.targets$/"],
+      "managerFilePatterns": [
+        "/^web/web\\.targets$/",
+        "/^agent/libdatachannel\\.targets$/"
+      ],
       "matchStrings": [
         "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)(?: packageName=(?<packageName>[^\\s]+))?(?: extractVersion=(?<extractVersion>[^\\s]+))? -->\\s*<\\w+Version>(?<currentValue>[^<]+)</\\w+Version>"
       ]
@@ -35,6 +38,14 @@
       "matchDepNames": ["@xterm/xterm", "@xterm/addon-fit", "@sveti/blades"],
       "groupName": "web vendor",
       "groupSlug": "web-vendor",
+      "automerge": false
+    },
+    {
+      "description": "エージェントの WebRTC の libdatachannel (datachannel.dll とソース)。上と同じく sha256 を手で書き換える",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["libdatachannel"],
+      "groupName": "libdatachannel",
+      "groupSlug": "libdatachannel",
       "automerge": false
     }
   ]

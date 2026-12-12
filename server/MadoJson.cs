@@ -17,6 +17,7 @@ internal sealed partial class MadoJson : JsonSerializerContext;
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(SessionInfo))]
 [JsonSerializable(typeof(TokenInfo))]
+[JsonSerializable(typeof(RtcSdp))]
 [JsonSerializable(typeof(LoginRequired))]
 [JsonSerializable(typeof(Status))]
 [JsonSerializable(typeof(Release))]
@@ -43,13 +44,20 @@ internal sealed record SessionInfo(
     [property: JsonPropertyName("targets")] TargetInfo[] Targets,
     [property: JsonPropertyName("ws")] string Ws,
     // WebTransport の URL。待ち受けていないときは無い
-    [property: JsonPropertyName("wt")] string? Wt = null);
+    [property: JsonPropertyName("wt")] string? Wt = null,
+    // エージェントの先の WebRTC に使う STUN(設定の stun)。エージェントの先が無いときは無い
+    [property: JsonPropertyName("stun")] string[]? Stun = null);
 
 internal sealed record TargetInfo(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("type")] string Type,
     // talos の先だけにある
-    [property: JsonPropertyName("talos")] TalosInfo? Talos = null);
+    [property: JsonPropertyName("talos")] TalosInfo? Talos = null,
+    // エージェントの先だけ true。type は rdp のまま(中継は同じ /ws・/wt)で、先に WebRTC を試す(POST /api/rtc/<先>)
+    [property: JsonPropertyName("agent")] bool? Agent = null);
+
+/// <summary>POST /api/rtc/&lt;先&gt; の本文(ブラウザの offer)と応答(エージェントの answer)。どちらも候補を全部入れた SDP</summary>
+internal sealed record RtcSdp([property: JsonPropertyName("sdp")] string Sdp);
 
 /// <summary>Talos のダッシュボード。notAfter は talosconfig の証明書の期限(ISO 8601)。読めなければ無い</summary>
 internal sealed record TalosInfo([property: JsonPropertyName("notAfter")] string? NotAfter);

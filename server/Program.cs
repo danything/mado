@@ -8,6 +8,7 @@
 //   https://<host>/api/token    ?target=<name>。つなぐ直前に取る使い捨ての中継のトークン
 //   wss://<host>/ws             RDCleanPath の中継。Relay.cs。先がエージェントなら AgentHub.cs がエージェントへ回す
 //   wss://<host>/agent          エージェントが張りっぱなしにする口。/agent/relay/<id> は中継のたびに張る口(AgentHub.cs)
+//   https://<host>/api/rtc/<name>  エージェントの先の WebRTC。POST で offer を受け、エージェントの answer を返す(AgentHub.Offer)
 //   https://<host>/wt (UDP)     同じ中継を WebTransport(HTTP/3)で。WebTransportRelay.cs と Quic/
 //   https://<host>/api/amt/<name>/wsman  Intel AMT の WS-Man(電源)の中継。Amt.cs
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
@@ -125,15 +126,17 @@ CookieOptions Cookie(int maxAge) => new()
 };
 // RDP の中継(/ws、/wt)は RDP とエージェントの先だけ、AMT の中継は AMT の先だけ、/ws/talos は Talos の先だけにつなぐ
 Target? RdpOf(string? name) => config.Rdp(name);
-// エージェントの先は、中継をエージェントへ回す
+// エージェントの先は、中継をエージェントへ回す。WebRTC の offer もエージェントへ回す(STUN は両側に同じものを渡す)
 var agents = new AgentHub(config.Agent, log.Write);
+string[] stun = [.. config.Stun ?? [Config.DefaultStun]];
 var wsman = new AmtWsman();
 app.Lifetime.ApplicationStopping.Register(wsman.Dispose);
 
 // 画面に出すつなぐ先。Talos のダッシュボードの先には、talosconfig の期限も付ける。
-// エージェントの先は画面からは RDP の先と同じ(同じ /ws・/wt を使い、エージェントへ回すのは mado)
+// エージェントの先は画面からは RDP の先と同じ(同じ /ws・/wt を使い、エージェントへ回すのは mado)。agent の印があれば先に WebRTC を試す
 TargetInfo TargetInfoOf(Target t) => new(t.Name, t.Kind == TargetKind.Agent ? "rdp" : t.Type,
-    t.Talos is null ? null : new TalosInfo(TalosSecret.NotAfterOf(t.Talos.Talosconfig)?.ToString("yyyy-MM-ddTHH:mm:ssZ")));
+    t.Talos is null ? null : new TalosInfo(TalosSecret.NotAfterOf(t.Talos.Talosconfig)?.ToString("yyyy-MM-ddTHH:mm:ssZ")),
+    t.Kind == TargetKind.Agent ? true : null);
 
 // 中継の使い捨てのトークン。使い回しを弾く
 var tokens = new RelayTokens(signer, RelayTokenSeconds);
@@ -234,7 +237,42 @@ app.MapGet("/api/session", (HttpContext ctx) =>
     ctx.Response.Headers.CacheControl = "no-store";
     if (SessionOf(ctx) is not { } s) return NeedLogin();
     var ws = (origin.StartsWith("https") ? "wss" : "ws") + origin[(origin.IndexOf(':'))..] + "/ws";
-    return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], ws, wt is { IsListening: true } ? wtUrl : null), ApiJson.Default.SessionInfo);
+    return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], ws, wt is { IsListening: true } ? wtUrl : null,
+        config.Targets.Any(t => t.Kind == TargetKind.Agent) ? stun : null), ApiJson.Default.SessionInfo);
+});
+
+// エージェントの先の WebRTC(docs/agent.md の「流れ」)。ブラウザの offer をエージェントへ回し、answer を返す。
+// 返すのは SDP だけで、RDP のバイトは DataChannel を通る(mado は通らない)。だめならブラウザは /wt・/ws の中継に移る
+const int MaxRtcBody = AgentProtocol.MaxMessage / 2;
+app.MapPost("/api/rtc/{name}", async (HttpContext ctx, string name) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    // Cookie で動く POST なので、別のサイトのページからは受けない
+    if (ctx.Request.Headers.Origin != origin) return Text(403, "origin が違います");
+    if (SessionOf(ctx) is not { } user) return NeedLogin();
+    if (config.Agent(name) is not { } target) return Text(404, "その接続先はありません");
+    if (ctx.Request.ContentLength > MaxRtcBody) return Text(413, "本文が大きすぎます");
+    RtcSdp? offer;
+    try
+    {
+        using var body = new MemoryStream();
+        var buf = new byte[8 * 1024];
+        int n;
+        while ((n = await ctx.Request.Body.ReadAsync(buf, ctx.RequestAborted)) > 0)
+        {
+            if (body.Length + n > MaxRtcBody) return Text(413, "本文が大きすぎます");
+            body.Write(buf, 0, n);
+        }
+        offer = System.Text.Json.JsonSerializer.Deserialize(body.GetBuffer().AsSpan(0, (int)body.Length), ApiJson.Default.RtcSdp);
+    }
+    catch (System.Text.Json.JsonException)
+    {
+        offer = null;
+    }
+    if (offer is not { Sdp.Length: > 0 }) return Text(400, "offer の SDP がありません");
+    var r = await agents.Offer(target, RtcCandidates.Filter(offer.Sdp), stun, ctx.RequestAborted);
+    log.Write($"{user.Name}: rtc {target.Name} → {r.Status}{(r.Error is null ? "" : $"({r.Error})")}");
+    return r.Sdp is { } answer ? Results.Json(new RtcSdp(answer), ApiJson.Default.RtcSdp) : Text(r.Status, r.Error ?? "");
 });
 
 app.MapGet("/api/token", (HttpContext ctx) =>
@@ -277,7 +315,8 @@ app.Map(AgentProtocol.Path, async (HttpContext ctx) =>
         KeepAliveInterval = AgentProtocol.KeepAlive,
         KeepAliveTimeout = AgentProtocol.KeepAlive,
     });
-    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping);
+    var features = ctx.Request.Headers[AgentProtocol.FeaturesHeader].ToString().Split(',', StringSplitOptions.TrimEntries);
+    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping, rtc: features.Contains("rtc"));
 });
 app.Map(AgentProtocol.RelayPath + "{id}", async (HttpContext ctx, string id) =>
 {
