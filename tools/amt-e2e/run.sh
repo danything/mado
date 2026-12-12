@@ -4,7 +4,7 @@
 # z440-talos-nokey は鍵が無い先(閉じた理由と「もう一度開く」を見る)。
 # session.key は決まった値にして、試験(tests/e2e)が Cookie とトークンを作れるようにする。OIDC はログインのときにしか使わないので、でたらめな値でよい。
 # 偽の AMT(amt.test)は試験の側(e2e.sh)が立てる。画面は dotnet build server が書き出して埋め込む。
-#   wslc network create amtnet
+#   wslc network create --subnet 10.231.77.0/24 amtnet(住所は必ず指定する。docs/rdp-client.md の試験の注意)
 #   wslc run -d --rm --name mado-amt --network amtnet --network-alias mado.test -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/run.sh
 #   wslc run --rm --network amtnet --network-alias amt.test -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/e2e.sh
 set -e

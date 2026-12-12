@@ -177,7 +177,7 @@ WebRTC(`AgentRtc`)は、DataChannel が開いて xrdp と MCS まで両方向に
 ```powershell
 wslc build -t mado-xrdp-gfx tools/xrdp-gfx
 wslc build -t mado-wt-e2e tools/wt-e2e
-wslc network create wtnet
+wslc network create --subnet 10.231.32.0/24 wtnet   # 住所は必ず指定する(下の注意)
 wslc run -d --rm --name xrdp --network wtnet --network-alias xrdp mado-xrdp-gfx
 wslc run -d --rm --name mado-e2e --network wtnet --network-alias mado.test -v "${PWD}:/src" -w /src mado-wt-e2e sh tools/wt-e2e/run.sh
 # mado が待ち受けてから(wslc logs mado-e2e)
@@ -185,6 +185,8 @@ wslc run -d --rm --name mado-agent --network wtnet -v "${PWD}:/src" -w /src mcr.
 # mado のログに agent open: xrdp-agent が出てから(初回は libdatachannel を作るので数分)
 wslc run --rm --network wtnet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/e2e.sh
 ```
+
+**網の住所は必ず指定する。** 指定しないと wslc は 192.168.0.0/20 から順に取り、手元の LAN(192.168.0.1 のルーターなど)と重なる。重なると Windows の名前解決とルーターへの道が壊れ、e2e を終えても網を消すまで直らない。試験が終わったら `wslc network rm wtnet` で消す
 
 ### Windows(Hyper-V)
 
