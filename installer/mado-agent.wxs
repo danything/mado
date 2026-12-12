@@ -1,0 +1,58 @@
+<!--
+  mado-agent の MSI(docs/agent.md)。WiX v5 で作る。入れるものは次のとおり。
+  - C:\Program Files\mado-agent\mado-agent.exe。.NET の Native AOT で、これ自体が Windows のサービスになる
+  - サービス mado-agent。LocalSystem で自動起動し、落ちたら 5 秒後に起こし直す。引数で C:\ProgramData\mado-agent\agent.json を読む
+  - C:\ProgramData\mado-agent。設定、鍵(DPAPI で保護したもの)、ログを置く。SYSTEM と Administrators だけが触れる
+  受けの口は開けない(mado へ外向きに張るだけ)ので、ファイアウォールの許可は足さない。
+
+  設定と鍵は MSI に入れない。入れたあと、管理者で agent.json を書き、`mado-agent keygen` で鍵を作ってから
+  Restart-Service mado-agent する(README の「エージェント」)。設定が無いうちはサービスの起動が失敗するが、インストールは止まらない。
+
+  ビルド: wix build installer/mado-agent.wxs -arch x64 -ext WixToolset.Util.wixext
+          -d Version=<版> -d PublishDir=publish-agent -o dist/mado-agent.msi(CI の release.yml と同じ)
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="mado-agent" Manufacturer="Doa" Version="$(Version)" Scope="perMachine"
+           UpgradeCode="A0A7D9BA-CC91-4D4A-99BA-025AFCA172EF" Compressed="yes"
+           Codepage="932" Language="1041">
+    <!-- 説明などに日本語を使うので、MSI の文字コードは Shift_JIS (932) にする(mado.wxs と同じ) -->
+    <SummaryInformation Codepage="932" Description="mado から届かない PC の RDP を、mado へ外向きにつないで中継するエージェント" />
+    <MajorUpgrade DowngradeErrorMessage="これより新しい mado-agent が入っている。" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="mado-agent">
+        <Component Id="Service" Bitness="always64">
+          <File Id="AgentExe" Source="$(PublishDir)\mado-agent.exe" KeyPath="yes" />
+          <ServiceInstall Id="AgentService" Name="mado-agent" DisplayName="mado-agent"
+                          Description="mado から届かない PC の RDP を、mado へ外向きにつないで中継するエージェント"
+                          Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal"
+                          Arguments="--config &quot;[CommonAppDataFolder]mado-agent\agent.json&quot;">
+            <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                                ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5"
+                                ResetPeriodInDays="1" />
+          </ServiceInstall>
+          <ServiceControl Id="AgentServiceStop" Name="mado-agent" Stop="both" Remove="uninstall" Wait="yes" />
+          <ServiceControl Id="AgentServiceStart" Name="mado-agent" Start="install" Wait="no" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATAFOLDER" Name="mado-agent">
+        <Component Id="DataFolder" Guid="17FD7C93-0EA3-4CD1-93DE-8F6D52FEE48A" Bitness="always64">
+          <!-- 鍵が入るので、継承を切って SYSTEM と Administrators だけが触れるようにする -->
+          <CreateFolder>
+            <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+          </CreateFolder>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentRef Id="Service" />
+      <ComponentRef Id="DataFolder" />
+    </Feature>
+  </Package>
+</Wix>

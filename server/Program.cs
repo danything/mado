@@ -6,7 +6,8 @@
 //   https://<host>/logout       ログアウト
 //   https://<host>/api/session  ログイン中の名前・版・つなぐ先
 //   https://<host>/api/token    ?target=<name>。つなぐ直前に取る使い捨ての中継のトークン
-//   wss://<host>/ws             RDCleanPath の中継。Relay.cs
+//   wss://<host>/ws             RDCleanPath の中継。Relay.cs。先がエージェントなら AgentHub.cs がエージェントへ回す
+//   wss://<host>/agent          エージェントが張りっぱなしにする口。/agent/relay/<id> は中継のたびに張る口(AgentHub.cs)
 //   https://<host>/wt (UDP)     同じ中継を WebTransport(HTTP/3)で。WebTransportRelay.cs と Quic/
 //   https://<host>/api/amt/<name>/wsman  Intel AMT の WS-Man(電源)の中継。Amt.cs
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
@@ -40,7 +41,7 @@ var logDir = Path.Combine(Path.GetDirectoryName(config.File)!, "logs");
 var log = new FileLog(OperatingSystem.IsWindows() ? Path.Combine(logDir, "mado.log") : null);
 var version = "v" + (typeof(Config).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
     .Split('+')[0] ?? "0.0.0");
-log.Write($"mado {version}: {config.File} を読んだ({config.Host}、つなぐ先 {string.Join(' ', config.Targets.Select(t => $"{t.Name}={t.Type}:{t.Host}:{t.Port}"))})");
+log.Write($"mado {version}: {config.File} を読んだ({config.Host}、つなぐ先 {string.Join(' ', config.Targets.Select(t => t.Kind == TargetKind.Agent ? $"{t.Name}=agent" : $"{t.Name}={t.Type}:{t.Host}:{t.Port}"))})");
 
 foreach (var w in config.Warnings ?? [])
     log.Write($"注意: {w}");
@@ -122,13 +123,16 @@ CookieOptions Cookie(int maxAge) => new()
 {
     HttpOnly = true, Secure = secure, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = TimeSpan.FromSeconds(maxAge),
 };
-// RDP の中継(/ws、/wt)は RDP の先だけ、AMT の中継は AMT の先だけ、/ws/talos は Talos の先だけにつなぐ
+// RDP の中継(/ws、/wt)は RDP とエージェントの先だけ、AMT の中継は AMT の先だけ、/ws/talos は Talos の先だけにつなぐ
 Target? RdpOf(string? name) => config.Rdp(name);
+// エージェントの先は、中継をエージェントへ回す
+var agents = new AgentHub(config.Agent, log.Write);
 var wsman = new AmtWsman();
 app.Lifetime.ApplicationStopping.Register(wsman.Dispose);
 
-// 画面に出すつなぐ先。Talos のダッシュボードの先には、talosconfig の期限も付ける
-TargetInfo TargetInfoOf(Target t) => new(t.Name, t.Type,
+// 画面に出すつなぐ先。Talos のダッシュボードの先には、talosconfig の期限も付ける。
+// エージェントの先は画面からは RDP の先と同じ(同じ /ws・/wt を使い、エージェントへ回すのは mado)
+TargetInfo TargetInfoOf(Target t) => new(t.Name, t.Kind == TargetKind.Agent ? "rdp" : t.Type,
     t.Talos is null ? null : new TalosInfo(TalosSecret.NotAfterOf(t.Talos.Talosconfig)?.ToString("yyyy-MM-ddTHH:mm:ssZ")));
 
 // 中継の使い捨てのトークン。使い回しを弾く
@@ -141,7 +145,7 @@ if (config.WebTransportPort != 0)
     // CONNECT でトークンを使う。Cookie が無いので sub は見ない(WebTransportRelay.cs)
     var handler = new WebTransportRelay(origin, token =>
         tokens.Consume(token, null) is { } t && RdpOf(t.Target) is { } target ? (target, t.Name ?? t.Sub) : null,
-        log.Write, CountSession, app.Lifetime.ApplicationStopping);
+        log.Write, CountSession, app.Lifetime.ApplicationStopping, agents.Divert);
     wt = WebTransportServer.TryCreate(handler, listenIp, (ushort)config.WebTransportPort, log.Write);
     app.Lifetime.ApplicationStopping.Register(() => wt?.Dispose());
 }
@@ -251,7 +255,38 @@ app.Map("/ws", async (HttpContext ctx) =>
     if (!ctx.WebSockets.IsWebSocketRequest) { await Text(400, "WebSocket で接続してください").ExecuteAsync(ctx); return; }
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
     await Relay.Serve("ws", user.Name, new WebSocketChannel(ws), auth => tokens.Consume(auth, user.Sub) is { } t ? RdpOf(t.Target) : null,
-        log.Write, CountSession, ctx.RequestAborted);
+        log.Write, CountSession, ctx.RequestAborted, agents.Divert);
+});
+
+// エージェント。ブラウザではないので Origin と Cookie は見ず、名前と鍵で確かめる(AgentHub.Authenticate)。
+// 名乗りの違う相手には、つなぐ先があるかどうかも見せない(どれも 401)
+Target? AgentOf(HttpContext ctx)
+{
+    string? name = ctx.Request.Headers[AgentProtocol.NameHeader];
+    var agent = agents.Authenticate(name, ctx.Request.Headers.Authorization);
+    // 設定にある名前なら、鍵が違うことを残す(名前は設定のものなので、ログに書いてよい)
+    if (agent is null && config.Agent(name) is { } known) log.Write($"agent rejected: {known.Name}(鍵が違う)");
+    return agent;
+}
+app.Map(AgentProtocol.Path, async (HttpContext ctx) =>
+{
+    if (AgentOf(ctx) is not { } agent) { await Text(401, "エージェントの名前か鍵が違います").ExecuteAsync(ctx); return; }
+    if (!ctx.WebSockets.IsWebSocketRequest) { await Text(400, "WebSocket で接続してください").ExecuteAsync(ctx); return; }
+    using var ws = await ctx.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext
+    {
+        KeepAliveInterval = AgentProtocol.KeepAlive,
+        KeepAliveTimeout = AgentProtocol.KeepAlive,
+    });
+    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping);
+});
+app.Map(AgentProtocol.RelayPath + "{id}", async (HttpContext ctx, string id) =>
+{
+    if (AgentOf(ctx) is not { } agent) { await Text(401, "エージェントの名前か鍵が違います").ExecuteAsync(ctx); return; }
+    if (!ctx.WebSockets.IsWebSocketRequest) { await Text(400, "WebSocket で接続してください").ExecuteAsync(ctx); return; }
+    // id は 1 度だけ。待ち終えたもの(10 秒)は無い
+    if (agents.Claim(agent, id) is not { } relay) { await Text(404, "その中継はありません").ExecuteAsync(ctx); return; }
+    using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+    await relay.Attach(ws);
 });
 
 // AMT の WS-Man。本文の SOAP と Digest の Authorization を、設定の AMT の /wsman にそのまま送る。
@@ -419,27 +454,3 @@ if (canUpdate)
 
 await app.RunAsync();
 return 0;
-
-/// <summary>ログ。標準出力に書く。path があればファイルにも書き(サービスの標準出力はどこにも出ないので)、10 MB を超えたら .1 に回す</summary>
-internal sealed class FileLog(string? path)
-{
-    readonly Lock gate = new();
-
-    public void Write(string msg)
-    {
-        var line = $"{DateTimeOffset.UtcNow:o} {msg}";
-        Console.WriteLine(line);
-        if (path is null) return;
-        lock (gate)
-        {
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                if (File.Exists(path) && new FileInfo(path).Length > 10 * 1024 * 1024) File.Move(path, path + ".1", overwrite: true);
-                File.AppendAllText(path, line + Environment.NewLine);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
-}

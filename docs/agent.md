@@ -1,6 +1,6 @@
 # エージェント(WebRTC で家の外の PC に入る)
 
-**状態: 設計(まだ作っていない)。**
+**状態: 「mado の中継」の道まで作った(1 段目)。WebRTC(`POST /api/rtc`、DataChannel、libdatachannel、設定の `stun`)とエージェントの自動更新はまだ。**
 
 mado から TCP で届かない PC(CGNAT の回線の先など)に、受けの口を開けずに入る。
 PC には小さなエージェントだけを入れる。ログインとつなぎ始めは mado(今は Z440 のクラスタの `md.doany.io`)がする。
@@ -42,7 +42,7 @@ RDP のバイトは、ブラウザとエージェントが WebRTC の DataChanne
 
 1. ブラウザは今の RDP の先と同じく `/api/token` でトークンを取り、`/wt` か `/ws` を開いて RDCleanPath の要求を送る(proxy_auth はトークン)
 2. mado は今どおりトークンを確かめる。先の種類が `agent` なら、RDP に TCP でつなぐ代わりに、`/agent` でエージェントに中継の id を送る
-3. エージェントは `/agent/relay/<id>` に WebSocket をもう 1 本張る(鍵で名乗る。id は 1 度だけ、10 秒で切れる)
+3. エージェントは `/agent/relay/<id>` に WebSocket をもう 1 本張る(鍵で名乗る。id は 1 度だけ、10 秒で切れる)。エージェントがいなければ 503、来なければ 504 を RDCleanPath で返す
 4. mado は受けた RDCleanPath の要求をそのままエージェントに送り、あとは両側をつなぐ。エージェントは 5 と同じく `Relay.Run` をする
 
 | 中継の置き場所                   | 費用                                                            | よいところ                                                                                        | 困るところ                                                                            |
@@ -74,13 +74,13 @@ libdatachannel はリリースの `datachannel.dll`(x64 で 1 つ、約 7 MB)を
 
 ## 作るもの
 
-|              |                                                                                                                                                                                                                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/`    | 先の種類 `agent`、`/agent`・`/agent/relay/<id>`(エージェントの WebSocket)、`POST /api/rtc/<先>`、`/ws`・`/wt` で先が `agent` のときの中継、設定の `stun`                                                                                                                                                  |
-| `agent/`     | エージェント(Native AOT の exe)。`/agent` を張り、offer と中継の依頼に答え、DataChannel か中継の WebSocket を `Relay.Run` に渡す。server と共有するのは `Relay.Run`・`Splice`・`IRelayChannel` と `RdCleanPath.cs`、`Run` が受ける `Target` の record(`Relay.Serve` は QUIC の型に頼るので server に残す) |
-| `installer/` | エージェントの MSI(サービス、libdatachannel の DLL、`C:\ProgramData\mado-agent` の権限)。更新は mado と同じ署名つきの自動更新                                                                                                                                                                             |
-| `web/rdp/`   | `openTransport` に DataChannel の道を足し、開かなければ今の `/wt`・`/ws` に移る                                                                                                                                                                                                                           |
-| `tests/`     | e2e: Linux のコンテナで mado・エージェント・xrdp を動かし、Chromium からつなぐ。DataChannel(同じ網の host の候補)と、WebRTC を切ったときの mado の中継の両方。リリースに Linux の libdatachannel は無いので、e2e のイメージでソースから作る                                                               |
+|              |                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/`    | 先の種類 `agent`、`/agent`・`/agent/relay/<id>`(エージェントの WebSocket)、`POST /api/rtc/<先>`、`/ws`・`/wt` で先が `agent` のときの中継、設定の `stun`                                                                                                                                                                                                                                                                                    |
+| `agent/`     | エージェント(Native AOT の exe)。`/agent` を張り、offer と中継の依頼に答え、DataChannel か中継の WebSocket を `Relay.Run` に渡す。server と共有するのは `Relay.cs`(`Run`・`Splice`・`IRelayChannel`)・`RdCleanPath.cs`・`AgentProtocol.cs`。`Run` が受ける `Target` は、エージェントでは名前・ホスト・port だけの record を置く(server のものは Talos の設定を持つ)。`Relay.Serve` は QUIC の型に頼るので server の `Relay.Serve.cs` に置く |
+| `installer/` | エージェントの MSI(サービス、libdatachannel の DLL、`C:\ProgramData\mado-agent` の権限)。更新は mado と同じ署名つきの自動更新                                                                                                                                                                                                                                                                                                               |
+| `web/rdp/`   | `openTransport` に DataChannel の道を足し、開かなければ今の `/wt`・`/ws` に移る                                                                                                                                                                                                                                                                                                                                                             |
+| `tests/`     | e2e: Linux のコンテナで mado・エージェント・xrdp を動かし、Chromium からつなぐ。DataChannel(同じ網の host の候補)と、WebRTC を切ったときの mado の中継の両方。リリースに Linux の libdatachannel は無いので、e2e のイメージでソースから作る                                                                                                                                                                                                 |
 
 ## しないこと
 

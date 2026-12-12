@@ -14,7 +14,7 @@ namespace Mado.Tests;
 public class RelayTests
 {
     /// <summary>試験用の口。送られたものは Sent に溜まる。Feed で届いたことにする</summary>
-    sealed class FakeChannel : IRelayChannel
+    internal sealed class FakeChannel : IRelayChannel
     {
         readonly Channel<byte[]> _in = Channel.CreateUnbounded<byte[]>();
         public readonly Channel<byte[]> Sent = Channel.CreateUnbounded<byte[]>();
@@ -74,19 +74,19 @@ public class RelayTests
         }
     }
 
-    static byte[] Request(string token, byte[] x224) => Der.Write(Der.Sequence,
+    internal static byte[] Request(string token, byte[] x224) => Der.Write(Der.Sequence,
         Der.Write(Der.Context(0), Der.WriteInteger(RdCleanPath.Version)),
         Der.Write(Der.Context(2), Der.WriteUtf8("mado")),
         Der.Write(Der.Context(3), Der.WriteUtf8(token)),
         Der.Write(Der.Context(6), Der.WriteOctets(x224)));
 
     // X.224 の接続要求(中身は偽の RDP サーバーが長さしか見ない)
-    static readonly byte[] X224Request = [0x03, 0x00, 0x00, 0x13, 0x0e, 0xe0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x08, 0x00, 0x03, 0, 0, 0];
+    internal static readonly byte[] X224Request = [0x03, 0x00, 0x00, 0x13, 0x0e, 0xe0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x08, 0x00, 0x03, 0, 0, 0];
 
     /// <summary>接続確認。protocol は RDP_NEG_RSP(0x02)か RDP_NEG_FAILURE(0x03)</summary>
-    static byte[] Confirm(byte type) => [0x03, 0x00, 0x00, 0x13, 0x0e, 0xd0, 0, 0, 0x12, 0x34, 0, type, 0x00, 0x08, 0x00, 0x01, 0, 0, 0];
+    internal static byte[] Confirm(byte type) => [0x03, 0x00, 0x00, 0x13, 0x0e, 0xd0, 0, 0, 0x12, 0x34, 0, type, 0x00, 0x08, 0x00, 0x01, 0, 0, 0];
 
-    static X509Certificate2 SelfSigned()
+    internal static X509Certificate2 SelfSigned()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var req = new CertificateRequest("CN=rdp-test", key, HashAlgorithmName.SHA256);
@@ -96,7 +96,7 @@ public class RelayTests
     }
 
     /// <summary>偽の RDP サーバー。接続確認を返し、type が 0x02 なら TLS を張って、届いたものを大文字にして返す</summary>
-    static async Task FakeRdp(TcpListener l, byte type, X509Certificate2 cert)
+    internal static async Task FakeRdp(TcpListener l, byte type, X509Certificate2 cert)
     {
         using var c = await l.AcceptTcpClientAsync();
         var s = c.GetStream();
@@ -115,7 +115,7 @@ public class RelayTests
         }
     }
 
-    static (TcpListener, Target) Listen()
+    internal static (TcpListener, Target) Listen()
     {
         var l = new TcpListener(IPAddress.Loopback, 0);
         l.Start();

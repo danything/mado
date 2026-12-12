@@ -13,10 +13,10 @@ public class WebTransportTests
 {
     const string Origin = "https://mado.test";
 
-    static string RelayToken() => E2E.Sign(new()
+    static string RelayToken(string target = "xrdp") => E2E.Sign(new()
     {
         ["sub"] = "u1",
-        ["target"] = "xrdp",
+        ["target"] = target,
         ["jti"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)),
         ["name"] = "e2e",
     }, 60);
@@ -118,13 +118,10 @@ public class WebTransportTests
         }
         """;
 
-    [Test]
-    public async Task WebTransport()
+    /// <summary>Chromium を開き、ログインの Cookie を入れて mado.test/e2e(と evil.test/e2e)を出せるページにする</summary>
+    static async Task<(IBrowser Browser, IPage Page)> Open(IPlaywright pw)
     {
-        E2E.Require("wt");
-        var checks = new Checks();
-        using var pw = await E2E.Playwright();
-        await using var browser = await pw.Chromium.LaunchAsync(new()
+        var browser = await pw.Chromium.LaunchAsync(new()
         {
             // headless shell には WebTransport が無いことがある
             Channel = "chromium",
@@ -148,8 +145,18 @@ public class WebTransportTests
         page.Console += (_, m) => Console.WriteLine($"[console] {m.Text}");
         await page.RouteAsync($"{Origin}/e2e", r => r.FulfillAsync(new() { ContentType = "text/html", Body = "<!doctype html><title>e2e</title>" }));
         await page.RouteAsync("https://evil.test/e2e", r => r.FulfillAsync(new() { ContentType = "text/html", Body = "<!doctype html><title>evil</title>" }));
-
         await page.GotoAsync($"{Origin}/e2e");
+        return (browser, page);
+    }
+
+    [Test]
+    public async Task WebTransport()
+    {
+        E2E.Require("wt");
+        var checks = new Checks();
+        using var pw = await E2E.Playwright();
+        var (browser, page) = await Open(pw);
+        await using var _ = browser;
         var info = await page.EvaluateAsync<string>("async () => JSON.stringify(await (await fetch(\"/api/session\")).json())");
         checks.Check(JsonDocument.Parse(info).RootElement.TryGetProperty("wt", out var wt) && wt.GetString() == $"{Origin}/wt", $"/api/session に wt がある  {info}");
 
@@ -224,6 +231,48 @@ public class WebTransportTests
         await page.GotoAsync("https://evil.test/e2e");
         var evil = await RelayOverWt(page, $"{Origin}/wt", RelayToken());
         checks.Check(!evil.Ready, $"ほかの origin からは開かない  {evil.Error}");
+
+        checks.ThrowIfFailed();
+    }
+
+    /// <summary>
+    /// エージェントの先(xrdp-agent)。tools/wt-e2e/agent.sh のエージェントが mado につながっていること。
+    /// ブラウザ → mado(/ws・/wt)→ エージェント → 127.0.0.1(socat)→ xrdp で RDCleanPath の応答が返り、
+    /// エージェントのいない先(offline)は分かる言葉で断られる
+    /// </summary>
+    [Test]
+    public async Task Agent()
+    {
+        E2E.Require("wt");
+        var checks = new Checks();
+        using var pw = await E2E.Playwright();
+        var (browser, page) = await Open(pw);
+        await using var _ = browser;
+        async Task<string> Client(string target, string wt)
+        {
+            try
+            {
+                return await page.EvaluateAsync<string>(ClientScript, new { token = RelayToken(target), wt });
+            }
+            catch (PlaywrightException e)
+            {
+                return e.Message;
+            }
+        }
+
+        // エージェントが張りに来るまで待つ
+        var ws = "";
+        for (var i = 0; i < 30; i++)
+        {
+            ws = await Client("xrdp-agent", "https://mado.test:4443/wt");
+            if (!ws.Contains("エージェントが mado につながっていない")) break;
+            await Task.Delay(2000);
+        }
+        checks.Check(ws.Contains("\"kind\":\"WebSocket\"") && !ws.Contains("\"certs\":0"), $"/ws でエージェントの先の RDP まで通る  {ws}");
+        var wt = await Client("xrdp-agent", $"{Origin}/wt");
+        checks.Check(wt.Contains("\"kind\":\"WebTransport\"") && !wt.Contains("\"certs\":0"), $"/wt でエージェントの先の RDP まで通る  {wt}");
+        var offline = await Client("offline", "https://mado.test:4443/wt");
+        checks.Check(offline.Contains("エージェントが mado につながっていない"), $"エージェントのいない先は断る  {offline}");
 
         checks.ThrowIfFailed();
     }

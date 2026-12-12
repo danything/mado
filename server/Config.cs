@@ -2,24 +2,25 @@ using System.Text.Json;
 
 namespace Mado;
 
-/// <summary>つなぐ先の種類。RDP の PC、Intel AMT(電源と SOL)、Talos のダッシュボード(Talos API)</summary>
-internal enum TargetKind { Rdp, Amt, Talos }
+/// <summary>つなぐ先の種類。RDP の PC、Intel AMT(電源と SOL)、Talos のダッシュボード(Talos API)、エージェントを入れた PC の RDP(docs/agent.md)</summary>
+internal enum TargetKind { Rdp, Amt, Talos, Agent }
 
 /// <summary>
 /// つなぐ先。画面で名前を選ぶ。RDP は Port が RDP の port。
 /// AMT は Port が WS-Man(16992、TLS なら 16993)で、SOL などのリダイレクトは RedirectPort(16994、TLS なら 16995)。
 /// CertSha256 は AMT に TLS でつなぐとき、証明書(leaf の DER)の SHA-256 で確かめる指紋。無ければ確かめない。
-/// Talos の先は Host が node、Port が Talos API(50000)で、Talos にダッシュボードの設定が入る(Talos.cs)
+/// Talos の先は Host が node、Port が Talos API(50000)で、Talos にダッシュボードの設定が入る(Talos.cs)。
+/// エージェントの先は Host と Port を持たず(つなぐのはエージェント)、KeySha256 がエージェントの鍵の SHA-256(AgentHub.cs)
 /// </summary>
 internal sealed record Target(string Name, string Host, int Port, TargetKind Kind = TargetKind.Rdp, bool Tls = false, string? CertSha256 = null,
-    TalosOptions? Talos = null)
+    TalosOptions? Talos = null, string? KeySha256 = null)
 {
     public const int AmtHttp = 16992, AmtHttps = 16993, AmtRedirect = 16994, AmtRedirectTls = 16995, TalosApi = 50000;
 
     public int RedirectPort => Tls ? AmtRedirectTls : AmtRedirect;
 
-    /// <summary>画面と API に出す種類の名前</summary>
-    public string Type => Kind switch { TargetKind.Amt => "amt", TargetKind.Talos => "talos", _ => "rdp" };
+    /// <summary>ログに出す種類の名前</summary>
+    public string Type => Kind switch { TargetKind.Amt => "amt", TargetKind.Talos => "talos", TargetKind.Agent => "agent", _ => "rdp" };
 }
 
 /// <summary>
@@ -142,6 +143,12 @@ internal sealed record Config(
             var t = raw.Targets[i];
             var at = $"{file}: targets[{i}]";
             var type = t.Type ?? "rdp";
+            if (type == "agent")
+            {
+                Add(ReadAgentTarget(t, at), at);
+                continue;
+            }
+            if (t.KeySha256 is not null) throw new ConfigException($"{at}.key_sha256 は type が agent のときだけ");
             if (type == "talos")
             {
                 Add(ReadTalosTarget(t, at, dir, warnings), at);
@@ -179,10 +186,22 @@ internal sealed record Config(
                     }
                     break;
                 default:
-                    throw new ConfigException($"{at}.type は rdp・amt・talos のどれか");
+                    throw new ConfigException($"{at}.type は rdp・amt・talos・agent のどれか");
             }
         }
         return targets;
+    }
+
+    /// <summary>type が agent の先。name と key_sha256(エージェントの鍵の SHA-256)だけ。つなぐ先はエージェントの 127.0.0.1 で決まる</summary>
+    static Target ReadAgentTarget(RawTarget t, string at)
+    {
+        if (t.Host is not null || t.Port is not null || t.Tls is not null || t.CertSha256 is not null || t.Talos is not null
+            || t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null)
+            throw new ConfigException($"{at}: type が agent の先には name と key_sha256 だけを書く(port はエージェントの agent.json)");
+        if (string.IsNullOrEmpty(t.Name)) throw new ConfigException($"{at}.name が要る");
+        var key = t.KeySha256 is null ? null : NormalizeFingerprint(t.KeySha256);
+        if (key is null) throw new ConfigException($"{at}.key_sha256 が要る(mado-agent keygen が出す SHA-256 の 16 進 64 文字)");
+        return new Target(t.Name, "", 0, TargetKind.Agent, KeySha256: key);
     }
 
     static Target TalosTarget(string name, TalosOptions o) => new(name, o.Node, Target.TalosApi, TargetKind.Talos, Talos: o);
@@ -222,8 +241,11 @@ internal sealed record Config(
         return hex.Length == 64 && hex.All(Uri.IsHexDigit) ? hex : null;
     }
 
-    /// <summary>名前で RDP のつなぐ先を探す。ほかの種類や無い名前は null</summary>
-    public Target? Rdp(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind == TargetKind.Rdp);
+    /// <summary>名前で RDP のつなぐ先を探す。エージェントの先も RDP の中継(/ws・/wt)を通る。ほかの種類や無い名前は null</summary>
+    public Target? Rdp(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind is TargetKind.Rdp or TargetKind.Agent);
+
+    /// <summary>名前でエージェントの先を探す</summary>
+    public Target? Agent(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind == TargetKind.Agent);
 
     /// <summary>名前で AMT のつなぐ先を探す。RDP の先や無い名前は null</summary>
     public Target? Amt(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind == TargetKind.Amt);
@@ -304,6 +326,8 @@ internal sealed record Config(
         public List<string>? Endpoints { get; set; }
         /// <summary>v0.18 までの talosctl の場所。今は使わず、書いてあれば知らせる</summary>
         public string? Talosctl { get; set; }
+        /// <summary>agent だけ。エージェントの鍵の SHA-256(16 進)</summary>
+        public string? KeySha256 { get; set; }
     }
     /// <summary>v0.13 の targets[].talos</summary>
     internal sealed class RawTalos

@@ -22,13 +22,19 @@ cp ca.crt /src/tools/wt-e2e/.ca.crt
 # session.key は 32 バイトの 0x01
 printf '\001%.0s' $(seq 1 32) > data/session.key
 
-cat > mado.json <<'EOF'
+# エージェントの先。鍵は agent.sh と同じ 0x02 が 32 バイト。offline にはエージェントがつながない
+AGENT_SHA=$(printf '\002%.0s' $(seq 1 32) | sha256sum | cut -d' ' -f1)
+cat > mado.json <<EOF
 {
   "host": "mado.test",
   "acme": { "email": "e2e@example.com" },
   "oidc": { "issuer": "https://idp.invalid", "client_id": "x", "client_secret": "y" },
   "data_dir": "data",
-  "targets": [{ "name": "xrdp", "host": "xrdp", "port": 3389 }],
+  "targets": [
+    { "name": "xrdp", "host": "xrdp", "port": 3389 },
+    { "name": "xrdp-agent", "type": "agent", "key_sha256": "$AGENT_SHA" },
+    { "name": "offline", "type": "agent", "key_sha256": "$(printf '0%.0s' $(seq 1 64))" }
+  ],
   "status": { "port": 0 },
   "update": { "enabled": false }
 }
