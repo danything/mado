@@ -174,7 +174,7 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
   Talos のダッシュボードの先(`z440-talos`)も並べ、試験の側が立てる偽の Talos API(amt.test:50000、mTLS)を mado が読んで、ホスト名・サービス・ログが出ること、電源の操作が届くこと、鍵の無い先(`z440-talos-nokey`)では閉じた理由と「もう一度開く」が出ることを試す([talos.md](talos.md#試験))
 
 ```powershell
-wslc network create amtnet   # 「address pool」で失敗したら --subnet 10.231.77.0/24 などを付ける
+wslc network create --subnet 10.231.77.0/24 amtnet   # 住所は必ず指定する(docs/rdp-client.md の試験の注意)
 wslc run -d --rm --name mado-amt --network amtnet --network-alias mado.test -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/run.sh
 # mado が「http で待ち受け」と出してから(wslc logs mado-amt)
 wslc run --rm --network amtnet --network-alias amt.test -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/amt-e2e/e2e.sh
