@@ -5,6 +5,7 @@ name: Release
 # - mado.msi: サービス・タスクトレイ・ファイアウォール・ProgramData の権限まで入れる(installer/mado.wxs)
 # - mado.msi.sig: ECDSA P-256 の署名(`mado <タグ> <MSI の SHA-256>`)。動いている mado はこれを確かめてから入れる(server/Updater.cs)
 # - mado.msi.sha256 と出どころの証明(gh attestation verify)。手で入れるときに確かめる
+# - mado-agent.msi と .sha256: エージェント(installer/mado-agent.wxs、docs/agent.md)。自動更新はまだ無いので署名は付けない
 # - Linux のコンテナのイメージ ghcr.io/danything/mado:<タグ>(下の image。出どころの証明つき)
 on:
   push:
@@ -63,6 +64,8 @@ jobs:
       - if: steps.version.outputs.release == 'true'
         run: dotnet publish tray/MadoTray.csproj -c Release -r win-x64 -o publish -p:Version=${{ steps.version.outputs.version }}
       - if: steps.version.outputs.release == 'true'
+        run: dotnet publish agent/MadoAgent.csproj -c Release -r win-x64 -o publish-agent -p:Version=${{ steps.version.outputs.version }}
+      - if: steps.version.outputs.release == 'true'
         shell: pwsh
         run: |
           # キャッシュに入っていれば入れ直さない(PATH に載っているかに頼らず、ファイルで見る)
@@ -75,6 +78,10 @@ jobs:
             -d Version=${{ steps.version.outputs.version }} -d PublishDir=publish -o dist/mado.msi
           $sha = (Get-FileHash dist/mado.msi -Algorithm SHA256).Hash.ToLower()
           $sha + '  mado.msi' | Set-Content dist/mado.msi.sha256 -NoNewline
+          wix build installer/mado-agent.wxs -arch x64 -ext WixToolset.Util.wixext `
+            -d Version=${{ steps.version.outputs.version }} -d PublishDir=publish-agent -o dist/mado-agent.msi
+          $sha = (Get-FileHash dist/mado-agent.msi -Algorithm SHA256).Hash.ToLower()
+          $sha + '  mado-agent.msi' | Set-Content dist/mado-agent.msi.sha256 -NoNewline
       # 自動更新のための署名。秘密鍵は secret の MADO_SIGNING_KEY(PKCS#8 の base64)。署名したあと、exe に入れた公開鍵で確かめ直す
       - if: steps.version.outputs.release == 'true'
         shell: pwsh
@@ -95,11 +102,13 @@ jobs:
       - if: steps.version.outputs.release == 'true'
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/mado.msi
+          subject-path: |
+            dist/mado.msi
+            dist/mado-agent.msi
       # タグは push されたものを使う
       - if: steps.version.outputs.release == 'true'
         shell: pwsh
-        run: gh release create $env:TAG dist/mado.msi dist/mado.msi.sha256 dist/mado.msi.sig --verify-tag --generate-notes
+        run: gh release create $env:TAG dist/mado.msi dist/mado.msi.sha256 dist/mado.msi.sig dist/mado-agent.msi dist/mado-agent.msi.sha256 --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}

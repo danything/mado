@@ -34,6 +34,8 @@ jobs:
       - run: dotnet run --project tests/web/Mado.Web.Tests.csproj --no-build
       # e2e(tests/e2e)はコンテナで手で動かす(README)。ここではビルドが通ることだけ見る
       - run: dotnet build tests/e2e/Mado.E2E.csproj
+      # エージェント(agent/)。中身の試験は tests/AgentTests.cs(server の AgentHub と共有の Relay.cs)
+      - run: dotnet build agent/MadoAgent.csproj
 
   # Linux のコンテナのイメージ(Dockerfile)が作れること。push はしない(配るのは release.yml)
   image:
@@ -69,6 +71,7 @@ jobs:
       - run: dotnet run --project tests/Mado.Tests.csproj
       - run: dotnet publish server/Mado.csproj -c Release -r win-x64 -o publish
       - run: dotnet publish tray/MadoTray.csproj -c Release -r win-x64 -o publish
+      - run: dotnet publish agent/MadoAgent.csproj -c Release -r win-x64 -o publish-agent
       - shell: pwsh
         run: |
           # キャッシュに入っていれば入れ直さない(PATH に載っているかに頼らず、ファイルで見る)
@@ -80,4 +83,6 @@ jobs:
           $version = ([xml](Get-Content server/Mado.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           wix build installer/mado.wxs -arch x64 -ext WixToolset.Firewall.wixext -ext WixToolset.Util.wixext `
             -d Version=$version -d PublishDir=publish -o dist/mado.msi
-          Get-Item publish/mado.exe, publish/mado-tray.exe, dist/mado.msi | ForEach-Object { "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+          wix build installer/mado-agent.wxs -arch x64 -ext WixToolset.Util.wixext `
+            -d Version=$version -d PublishDir=publish-agent -o dist/mado-agent.msi
+          Get-Item publish/mado.exe, publish/mado-tray.exe, dist/mado.msi, publish-agent/mado-agent.exe, dist/mado-agent.msi | ForEach-Object { "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }

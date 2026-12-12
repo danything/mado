@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>mado-agent</AssemblyName>
+    <RootNamespace>Mado.Agent</RootNamespace>
+    <!-- 版はリリースのときにタグ(v1.2.3)から入れる(release.yml)。手元のビルドは 0.0.0 -->
+    <Version>0.0.0</Version>
+    <!-- mado と同じく Native AOT。exe 1 つで .NET を入れなくても動く -->
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <StripSymbols>true</StripSymbols>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <!-- DPAPI を直接呼ぶ(server/Dpapi.cs) -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Windows のサービスとして動く(AddWindowsService)。mado と同じ Microsoft 自身のパッケージ -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 中継(RDCleanPath を受けて RDP に TCP と TLS でつなぐところ)と、mado との決まりは server のものをそのまま使う -->
+    <Compile Include="../server/Relay.cs;../server/RdCleanPath.cs;../server/Der.cs;../server/Dpapi.cs;../server/FileLog.cs;../server/AgentProtocol.cs" LinkBase="shared" />
+  </ItemGroup>
+</Project>

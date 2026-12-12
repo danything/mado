@@ -161,6 +161,29 @@ public class ConfigTests
     }
 
     [Test]
+    public async Task エージェントの先は名前と鍵の_SHA_256_だけで_RDP_の中継に出る()
+    {
+        var c = Load($$"""{ {{Base}}, "targets": [{ "name": "OD00", "type": "agent", "key_sha256": "{{new string('a', 64)}}" }] }""");
+        await Assert.That(c.Targets[0]).IsEqualTo(new Target("OD00", "", 0, TargetKind.Agent, KeySha256: new string('A', 64)));
+        await Assert.That(c.Targets[0].Type).IsEqualTo("agent");
+        await Assert.That(c.Rdp("OD00")?.Kind).IsEqualTo(TargetKind.Agent);
+        await Assert.That(c.Agent("OD00")?.Name).IsEqualTo("OD00");
+        await Assert.That(c.Amt("OD00")).IsNull();
+    }
+
+    [Test]
+    [Arguments("{ \"name\": \"a\", \"type\": \"agent\" }", "key_sha256 が要る")]
+    [Arguments("{ \"name\": \"a\", \"type\": \"agent\", \"key_sha256\": \"zz\" }", "key_sha256 が要る")]
+    [Arguments("{ \"type\": \"agent\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "name が要る")]
+    [Arguments("{ \"name\": \"a\", \"type\": \"agent\", \"host\": \"x\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "name と key_sha256 だけ")]
+    [Arguments("{ \"host\": \"x\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "type が agent のときだけ")]
+    public async Task エージェントの先の間違いは起動時に止める(string target, string message)
+    {
+        var e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"targets\": [{target}] }}"));
+        await Assert.That(e.Message).Contains(message);
+    }
+
+    [Test]
     [Arguments("{ \"host\": \"x\", \"type\": \"vnc\" }", "rdp・amt・talos")]
     [Arguments("{ \"host\": \"x\", \"type\": \"amt\", \"port\": 16992 }", "port は書かない")]
     [Arguments("{ \"host\": \"x\", \"type\": \"amt\", \"cert_sha256\": \"zz\" }", "64 文字")]

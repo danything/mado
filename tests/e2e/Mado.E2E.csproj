@@ -3,7 +3,7 @@
     e2e。Linux のコンテナで動かした mado に、headless の Chromium と HttpClient でつなぐ。手で動かすもので CI では動かさない。
     どの組み合わせで動かすかは MADO_E2E で選ぶ(amt か wt。無ければ全部飛ばす)。動かし方は docs/amt.md と docs/rdp-client.md の「試験」:
       AmtTests.cs            … tools/amt-e2e/run.sh の mado と、ここで立てる偽の AMT(FakeAmt.cs)と偽の Talos API(FakeTalos.cs)
-      WebTransportTests.cs   … tools/wt-e2e/run.sh の mado と xrdp
+      WebTransportTests.cs   … tools/wt-e2e/run.sh の mado と xrdp(Agent は tools/wt-e2e/agent.sh のエージェントも)
     偽の AMT と、ページの中で動かす AMT のクライアントは web/ の本物(amt.fixture.ts など)。試験も入れた web/ を出力の web/ に書き出して使う。
   -->
   <PropertyGroup>

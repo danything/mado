@@ -50,6 +50,15 @@ describe("RDCleanPath の応答", () => {
     );
   });
 
+  test("エージェントがいない(503)と応じない(504)", async () => {
+    await expect(readResponse(streamOf(error(1, 503)))).rejects.toThrow(
+      "エージェントが mado につながっていない",
+    );
+    await expect(readResponse(streamOf(error(1, 504)))).rejects.toThrow(
+      "中継に応じなかった",
+    );
+  });
+
   test("401 と 502", async () => {
     await expect(readResponse(streamOf(error(1, 401)))).rejects.toThrow(
       "許可が切れた",

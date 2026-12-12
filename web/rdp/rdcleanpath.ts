@@ -49,7 +49,11 @@ export async function readResponse(s: ByteStream): Promise<Response> {
           ? "中継の許可が切れた(ページを読み込み直す)"
           : http === 502
             ? "RDP サーバーにつなげなかった"
-            : `中継の失敗 (${code}${http ? `/${http}` : ""})`;
+            : http === 503
+              ? "エージェントが mado につながっていない(PC の mado-agent のサービスと回線を確かめる)"
+              : http === 504
+                ? "エージェントが中継に応じなかった"
+                : `中継の失敗 (${code}${http ? `/${http}` : ""})`;
     throw new Error(what);
   }
   const chain = f.get(7);

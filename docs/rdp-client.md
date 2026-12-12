@@ -170,6 +170,7 @@ xrdp は LICENSE_REQUEST を返すので、クライアントは `dummyLicense` 
 
 `tests/e2e/WebTransportTests.cs`(`MADO_E2E=wt` のときだけ動く)。Linux のコンテナで mado(`tools/wt-e2e/run.sh`、自前の CA の証明書)と xrdp を動かし、もう 1 つのコンテナ(`tools/wt-e2e/e2e.sh`)の headless の Chromium から `/wt` を開く。
 RDCleanPath の応答(x224 と証明書)、mado が配る `/rdp/connect.js` の `openTransport` が WebTransport を選ぶことと、開かなければ WebSocket に移ること、使ったトークン・でたらめなトークン・CONNECT と違うトークン(401)・`/wt` 以外のパス・ほかの origin を断ること、放っておいた口が 10 秒で閉じること(要求を送り切らなければ 408)を見る。
+エージェント(`tools/wt-e2e/agent.sh`)も動かし、エージェントの先へ `/ws`・`/wt` から mado の中継で xrdp まで通ることと、エージェントのいない先が断られることも見る。
 
 ```powershell
 wslc build -t mado-xrdp-gfx tools/xrdp-gfx
@@ -178,6 +179,8 @@ wslc network create wtnet
 wslc run -d --rm --name xrdp --network wtnet --network-alias xrdp mado-xrdp-gfx
 wslc run -d --rm --name mado-e2e --network wtnet --network-alias mado.test -v "${PWD}:/src" -w /src mado-wt-e2e sh tools/wt-e2e/run.sh
 # mado が待ち受けてから(wslc logs mado-e2e)
+wslc run -d --rm --name mado-agent --network wtnet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/agent.sh
+# mado のログに agent open: xrdp-agent が出てから
 wslc run --rm --network wtnet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/e2e.sh
 ```
 

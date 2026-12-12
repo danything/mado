@@ -24,7 +24,8 @@ internal sealed class WebTransportRelay(
     Func<string, (Target Target, string User)?> consume,
     Action<string> log,
     Action<int> sessions,
-    CancellationToken stopping) : IWebTransportHandler
+    CancellationToken stopping,
+    Relay.Divert? divert = null) : IWebTransportHandler
 {
     public const string Path = "/wt";
 
@@ -99,7 +100,7 @@ internal sealed class WebTransportRelay(
         {
             try
             {
-                await Relay.Serve("wt", claim.User, new StreamChannel(bytes), auth => Authorize(claim, auth), log, sessions, cts.Token);
+                await Relay.Serve("wt", claim.User, new StreamChannel(bytes), auth => Authorize(claim, auth), log, sessions, cts.Token, divert);
             }
             finally
             {

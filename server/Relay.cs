@@ -19,41 +19,25 @@ namespace Mado;
 /// つなぐ先は、proxy_auth のトークンに入っている設定の targets のどれか。どこへでも行ける中継にはしたくないので、
 /// ブラウザが送ってくる destination は見ない。RDP との TLS は SslStream で張る。Windows では SChannel になり、
 /// RDP の自己署名証明書をそのまま受けられる。bun 版のように鍵交換を絞る必要は無い。
+///
+/// このファイル(と RdCleanPath.cs・Der.cs)はエージェント(agent/)も使う。エージェントは mado から回された要求を受け、
+/// 自分の 127.0.0.1 の RDP へ同じことをする。Serve(QUIC の型に頼る)は server の Relay.Serve.cs に置く。
 /// </summary>
-internal static class Relay
+internal static partial class Relay
 {
     const int MaxRequest = 64 * 1024;
     /// <summary>つないでから RDCleanPath の要求が揃うまでの時間。ログインしていても、何も送らない口をいつまでも開けておかない</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// 1 本の中継を最後まで動かす。/ws と /wt で同じ。接続の数を数え、開け閉めと思わぬ誤りをログに残す。
-    /// kind はログに出す道の名前(ws / wt)
+    /// authorize の後に呼ぶ。true を返したら Relay は RDP につながない(mado がエージェントへ回したとき。AgentHub.cs)。
+    /// request はそれまでに受けたバイト(RDCleanPath の要求とその後ろ)をそのまま
     /// </summary>
-    public static async Task Serve(string kind, string user, IRelayChannel client, Func<string?, Target?> authorize,
-        Action<string> log, Action<int> sessions, CancellationToken ct)
-    {
-        sessions(+1);
-        log($"{kind} open: {user}");
-        try
-        {
-            await Run(client, authorize, m => log($"{user}: {m}"), ct);
-        }
-        // 相手が切れただけ
-        catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException or Quic.QuicNativeException) { }
-        catch (Exception e)
-        {
-            log($"{user}: relay error: {e.Message}");
-        }
-        finally
-        {
-            sessions(-1);
-            log($"{kind} close: {user}");
-        }
-    }
+    public delegate Task<bool> Divert(Target target, IRelayChannel client, byte[] request, Action<string> log, CancellationToken ct);
 
     /// <summary>authorize は proxy_auth の使い捨てのトークンを確かめて、つなぐ先を返す。通らなければ null</summary>
-    public static async Task Run(IRelayChannel client, Func<string?, Target?> authorize, Action<string> log, CancellationToken ct, TimeSpan? requestTimeout = null)
+    public static async Task Run(IRelayChannel client, Func<string?, Target?> authorize, Action<string> log, CancellationToken ct,
+        TimeSpan? requestTimeout = null, Divert? divert = null)
     {
         var buf = new byte[64 * 1024];
         var pending = new MemoryStream();
@@ -101,6 +85,7 @@ internal static class Relay
             await Fail(client, 400, "no X.224 connection request (VMConnect is not supported)", log, ct);
             return;
         }
+        if (divert is not null && await divert(target, client, pending.ToArray(), log, ct)) return;
 
         log($"relay to {target.Name} ({target.Host}:{target.Port})");
         // キーやマウスの入力は小さなパケットになる。Nagle で溜めると遅れるので、すぐ送る
@@ -155,42 +140,36 @@ internal static class Relay
     }
 
     /// <summary>ブラウザ側の口と相手の流れのあいだを、どちらかが閉じるまでそのまま流す。AMT のリダイレクト(AmtRelay)でも使う</summary>
-    internal static async Task Splice(IRelayChannel client, Stream remote, CancellationToken ct)
+    internal static Task Splice(IRelayChannel client, Stream remote, CancellationToken ct) => Splice(client, new StreamChannel(remote), ct);
+
+    /// <summary>2 つの口のあいだを、どちらかが閉じるまでそのまま流す(mado の中継では、ブラウザとエージェント)。閉じるのは呼んだ側</summary>
+    internal static async Task Splice(IRelayChannel client, IRelayChannel remote, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var up = Pump(async () =>
-        {
-            var b = new byte[64 * 1024];
-            while (true)
-            {
-                var r = await client.ReceiveAsync(b, stop.Token);
-                if (r == 0) return;
-                await remote.WriteAsync(b.AsMemory(0, r), stop.Token);
-            }
-        });
-        var down = Pump(async () =>
-        {
-            var b = new byte[64 * 1024];
-            while (true)
-            {
-                var n = await remote.ReadAsync(b, stop.Token);
-                if (n == 0) return;
-                await client.SendAsync(b.AsMemory(0, n), stop.Token);
-            }
-        });
+        var up = Pump(client, remote, stop.Token);
+        var down = Pump(remote, client, stop.Token);
         await Task.WhenAny(up, down);
         await stop.CancelAsync();
         await Task.WhenAll(up, down);
     }
 
     /// <summary>片方向の流し込み。相手が切れたら黙って終わる</summary>
-    static async Task Pump(Func<Task> loop)
+    static async Task Pump(IRelayChannel from, IRelayChannel to, CancellationToken ct)
     {
-        try { await loop(); }
+        try
+        {
+            var b = new byte[64 * 1024];
+            while (true)
+            {
+                var n = await from.ReceiveAsync(b, ct);
+                if (n == 0) return;
+                await to.SendAsync(b.AsMemory(0, n), ct);
+            }
+        }
         catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException) { }
     }
 
-    static async Task Fail(IRelayChannel client, ulong httpStatus, string msg, Action<string> log, CancellationToken ct)
+    internal static async Task Fail(IRelayChannel client, ulong httpStatus, string msg, Action<string> log, CancellationToken ct)
     {
         log($"relay failed: {msg}");
         try
