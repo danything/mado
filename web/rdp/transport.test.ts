@@ -198,3 +198,76 @@ describe("connect と RDP サーバーの証明書", () => {
     expect(order).toEqual(["check 1"]);
   });
 });
+
+describe("openTransport(エージェントの先の WebRTC)", () => {
+  const rtc = { url: "/api/rtc/OD00", stun: ["stun:stun.example:3478"] };
+
+  test("WebRTC が開けばそれを使い、トークンはそのまま", async () => {
+    const calls: string[] = [];
+    const o: TransportOpeners = {
+      rtc: async (r) => {
+        calls.push(`rtc ${r.url} ${r.stun.join(",")}`);
+        return fake("rtc");
+      },
+      wt: async () => fake("wt"),
+      ws: async () => fake("ws"),
+    };
+    const r = await openTransport(
+      {
+        url: "wss://h/ws",
+        wt: "https://h/wt",
+        rtc,
+        token: "t.k",
+        newToken: async () => "new",
+      },
+      o,
+    );
+    expect(r.kind).toBe("WebRTC");
+    expect(r.token).toBe("t.k");
+    expect(calls).toEqual(["rtc /api/rtc/OD00 stun:stun.example:3478"]);
+  });
+
+  test("WebRTC が開かなければ mado の中継(WebTransport、だめなら WebSocket)に移る", async () => {
+    const calls: string[] = [];
+    const logs: string[] = [];
+    const o: TransportOpeners = {
+      rtc: () => Promise.reject(new Error("DataChannel が 5000 ms で開かない")),
+      wt: async (url) => {
+        calls.push(`wt ${url}`);
+        throw new Error("no udp");
+      },
+      ws: async (url) => {
+        calls.push(`ws ${url}`);
+        return fake("ws");
+      },
+    };
+    const r = await openTransport(
+      {
+        url: "wss://h/ws",
+        wt: "https://h/wt",
+        rtc,
+        token: "t.k",
+        onLog: (l) => logs.push(l),
+      },
+      o,
+    );
+    expect(r.kind).toBe("WebSocket");
+    // WebRTC はトークンを使わないので、WebTransport にも同じトークンを付ける
+    expect(calls).toEqual(["wt https://h/wt?token=t.k", "ws wss://h/ws"]);
+    expect(logs[0]).toContain("開かない");
+  });
+
+  test("エージェントの先でなければ WebRTC は試さない", async () => {
+    const calls: string[] = [];
+    const o: TransportOpeners = {
+      rtc: async () => {
+        calls.push("rtc");
+        return fake("rtc");
+      },
+      ws: async () => fake("ws"),
+    };
+    const r = await openTransport({ url: "wss://h/ws", token: "t.k" }, o);
+    expect(r.kind).toBe("WebSocket");
+    expect(calls).toEqual([]);
+  });
+});

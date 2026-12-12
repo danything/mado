@@ -25,4 +25,6 @@
     <!-- 中継(RDCleanPath を受けて RDP に TCP と TLS でつなぐところ)と、mado との決まりは server のものをそのまま使う -->
     <Compile Include="../server/Relay.cs;../server/RdCleanPath.cs;../server/Der.cs;../server/Dpapi.cs;../server/FileLog.cs;../server/AgentProtocol.cs" LinkBase="shared" />
   </ItemGroup>
+  <!-- WebRTC の libdatachannel(datachannel.dll)を取って exe の隣に置く -->
+  <Import Project="libdatachannel.targets" />
 </Project>

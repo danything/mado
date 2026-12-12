@@ -39,8 +39,12 @@ internal sealed record Config(
     int StatusPort,
     Config.UpdateOptions Update,
     int WebTransportPort = 0,
-    IReadOnlyList<string>? Warnings = null)
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<string>? Stun = null)
 {
+    /// <summary>エージェントの先の WebRTC で、ブラウザとエージェントの両方に渡す STUN(docs/agent.md)。設定に stun が無いときの値</summary>
+    public const string DefaultStun = "stun:stun.cloudflare.com:3478";
+
     /// <summary>自動更新。CheckHours ごとに GitHub のリリースを見る。中身は Updater.cs</summary>
     public sealed record UpdateOptions(bool Enabled, int CheckHours, string Repo);
     public sealed record ListenOptions(int Https, int Http, string Hostname);
@@ -94,7 +98,55 @@ internal sealed record Config(
             raw.Status?.Port ?? 8788,
             new UpdateOptions(raw.Update?.Enabled ?? true, raw.Update?.CheckHours ?? 6, raw.Update?.Repo ?? "danything/mado"));
         if (config.Tls == "acme" && config.Acme.Email == "") throw new ConfigException($"{file}: acme.email が要る");
-        return config with { WebTransportPort = ReadWebTransport(raw, config, file), Warnings = warnings };
+        return config with { WebTransportPort = ReadWebTransport(raw, config, file), Warnings = warnings, Stun = ReadStun(raw, file) };
+    }
+
+    /// <summary>
+    /// STUN の URL。"stun:host:port" の文字列か、その配列。空の文字列か空の配列で使わない(同じ網の中の候補だけになる)。
+    /// TURN は使わない(P2P が通らなければ mado が中継する)
+    /// </summary>
+    static string[] ReadStun(Raw raw, string file)
+    {
+        var at = $"{file}: stun";
+        string[] urls = raw.Stun switch
+        {
+            null or { ValueKind: JsonValueKind.Null } => [DefaultStun],
+            { ValueKind: JsonValueKind.String } s => s.GetString() is { Length: > 0 } one ? [one] : [],
+            { ValueKind: JsonValueKind.Array } a => [.. a.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String
+                ? e.GetString()! : throw new ConfigException($"{at} は文字列か文字列の配列"))],
+            _ => throw new ConfigException($"{at} は文字列か文字列の配列"),
+        };
+        foreach (var u in urls)
+            if (!IsStun(u)) throw new ConfigException($"{at} は stun:host か stun:host:port ({u})。TURN は使わない");
+        return urls;
+    }
+
+    /// <summary>stun:host か stun:host:port。host は名前か IPv4 か [IPv6]</summary>
+    internal static bool IsStun(string url)
+    {
+        if (!url.StartsWith("stun:", StringComparison.Ordinal) || url.Length > 255) return false;
+        var rest = url[5..];
+        string? port = null;
+        if (rest.StartsWith('['))
+        {
+            var end = rest.IndexOf(']');
+            if (end < 0) return false;
+            if (!System.Net.IPAddress.TryParse(rest[1..end], out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+                return false;
+            if (end + 1 < rest.Length)
+            {
+                if (rest[end + 1] != ':') return false;
+                port = rest[(end + 2)..];
+            }
+        }
+        else
+        {
+            var colon = rest.IndexOf(':');
+            var host = colon < 0 ? rest : rest[..colon];
+            if (colon >= 0) port = rest[(colon + 1)..];
+            if (host.Length == 0 || !host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')) return false;
+        }
+        return port is null || (int.TryParse(port, System.Globalization.NumberStyles.None, null, out var p) && p is >= 1 and <= 65535);
     }
 
     /// <summary>
@@ -293,6 +345,8 @@ internal sealed record Config(
         public RawUpdate? Update { get; set; }
         /// <summary>true / false か { "port": 443 }</summary>
         public JsonElement? Webtransport { get; set; }
+        /// <summary>"stun:host:port" か、その配列</summary>
+        public JsonElement? Stun { get; set; }
     }
     internal sealed class RawUpdate { public bool? Enabled { get; set; } public int? CheckHours { get; set; } public string? Repo { get; set; } }
     internal sealed class RawListen { public int? Https { get; set; } public int? Http { get; set; } public string? Hostname { get; set; } }

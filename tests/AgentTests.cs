@@ -192,4 +192,90 @@ public class AgentTests
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
         await control.WaitAsync(TimeSpan.FromSeconds(10));
     }
+
+    // ---- WebRTC の offer と answer(AgentHub.Offer)----
+
+    static AgentHub RtcHub(TimeSpan? answerWait = null) =>
+        new(name => new[] { Od00, Other }.FirstOrDefault(t => t.Name == name), _ => { }, answerWait: answerWait);
+
+    /// <summary>/agent で来た offer を読む</summary>
+    static async Task<RtcOffer> ReadOffer(WebSocket agent)
+    {
+        var buf = new byte[AgentProtocol.MaxMessage];
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var r = await agent.ReceiveAsync(buf, cts.Token);
+        return JsonSerializer.Deserialize(Encoding.UTF8.GetString(buf, 0, r.Count), AgentJson.Default.AgentMessage)!.Rtc!;
+    }
+
+    static Task Reply(WebSocket agent, RtcAnswer answer) =>
+        agent.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new AgentReply(answer), AgentJson.Default.AgentReply),
+            WebSocketMessageType.Text, true, CancellationToken.None);
+
+    [Test]
+    public async Task offer_はエージェントに回り_answer_が返る()
+    {
+        var hub = RtcHub();
+        var (s, c) = await Pair();
+        var control = hub.RunControl(Od00, s, CancellationToken.None, rtc: true);
+        var offer = hub.Offer(Od00, "v=0 offer", ["stun:stun.example:3478"], CancellationToken.None);
+        var got = await ReadOffer(c);
+        await Assert.That(got.Sdp).IsEqualTo("v=0 offer");
+        await Assert.That(got.Stun).IsEquivalentTo(["stun:stun.example:3478"]);
+        await Reply(c, new RtcAnswer(got.Id, Sdp: "v=0 answer"));
+        var r = await offer.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(r).IsEqualTo(new RtcResult(200, "v=0 answer"));
+        await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await control.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test]
+    public async Task エージェントがいなければ_503_で_WebRTC_に答えられなければ_501()
+    {
+        var hub = RtcHub();
+        await Assert.That((await hub.Offer(Od00, "v=0", [], CancellationToken.None)).Status).IsEqualTo(503);
+        var (s, c) = await Pair();
+        // v0.20 のエージェントは X-Mado-Agent-Features を付けない。offer を送らずにすぐ断る
+        var control = hub.RunControl(Od00, s, CancellationToken.None);
+        await Assert.That((await hub.Offer(Od00, "v=0", [], CancellationToken.None)).Status).IsEqualTo(501);
+        await Assert.That((await hub.Offer(new Target("pc", "127.0.0.1", 3389), "v=0", [], CancellationToken.None)).Status).IsEqualTo(404);
+        await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await control.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test]
+    public async Task 作れなければ_502_で_answer_が来なければ_504()
+    {
+        var hub = RtcHub(TimeSpan.FromMilliseconds(300));
+        var (s, c) = await Pair();
+        var control = hub.RunControl(Od00, s, CancellationToken.None, rtc: true);
+        var failed = hub.Offer(Od00, "v=0", [], CancellationToken.None);
+        await Reply(c, new RtcAnswer((await ReadOffer(c)).Id, Error: "libdatachannel を読めない"));
+        await Assert.That(await failed.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(new RtcResult(502, Error: "libdatachannel を読めない"));
+
+        var silent = hub.Offer(Od00, "v=0", [], CancellationToken.None);
+        var id = (await ReadOffer(c)).Id;
+        await Assert.That((await silent.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsEqualTo(504);
+        // 待ち終えた id への answer は捨てる(接続は切らない)
+        await Reply(c, new RtcAnswer(id, Sdp: "late"));
+        await Assert.That(hub.IsOnline("OD00")).IsTrue();
+        await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await control.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test]
+    public async Task ほかのエージェントへの_offer_には答えられない()
+    {
+        var hub = RtcHub(TimeSpan.FromMilliseconds(500));
+        var (s1, c1) = await Pair();
+        var (s2, c2) = await Pair();
+        var od00 = hub.RunControl(Od00, s1, CancellationToken.None, rtc: true);
+        var other = hub.RunControl(Other, s2, CancellationToken.None, rtc: true);
+        var offer = hub.Offer(Od00, "v=0", [], CancellationToken.None);
+        var id = (await ReadOffer(c1)).Id;
+        await Reply(c2, new RtcAnswer(id, Sdp: "forged"));
+        await Assert.That((await offer.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsEqualTo(504);
+        await c1.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await c2.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await Task.WhenAll(od00, other).WaitAsync(TimeSpan.FromSeconds(10));
+    }
 }

@@ -63,7 +63,7 @@ jobs:
             ~/.dotnet/tools
             ~/.wix
             obj/vendor
-          key: package-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets') }}-wix5.0.2
+          key: package-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets', 'agent/libdatachannel.targets') }}-wix5.0.2
           restore-keys: package-${{ runner.os }}-
       # oxlint と oxfmt の Windows の zip を取って sha256 を確かめ、System32 の tar で開けること(lint そのものは check で回す)
       - run: dotnet msbuild server/Mado.csproj -t:FetchWebLintTools -nologo
@@ -85,4 +85,4 @@ jobs:
             -d Version=$version -d PublishDir=publish -o dist/mado.msi
           wix build installer/mado-agent.wxs -arch x64 -ext WixToolset.Util.wixext `
             -d Version=$version -d PublishDir=publish-agent -o dist/mado-agent.msi
-          Get-Item publish/mado.exe, publish/mado-tray.exe, dist/mado.msi, publish-agent/mado-agent.exe, dist/mado-agent.msi | ForEach-Object { "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+          Get-Item publish/mado.exe, publish/mado-tray.exe, dist/mado.msi, publish-agent/mado-agent.exe, publish-agent/datachannel.dll, dist/mado-agent.msi | ForEach-Object { "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }

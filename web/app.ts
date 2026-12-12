@@ -39,12 +39,14 @@ import { TalosView } from "./talos/view.ts";
 
 /**
  * つなぐ先。rdp は Windows の PC、amt は Intel AMT(電源と SOL)、talos は Talos のダッシュボード(Talos API を mado が読む)。
- * talos は talos の先だけにある(notAfter は talosconfig の証明書の期限)
+ * talos は talos の先だけにある(notAfter は talosconfig の証明書の期限)。
+ * agent はエージェントを入れた PC(type は rdp)。先に WebRTC で直接つなぐのを試す(docs/agent.md)
  */
 type TargetInfo = {
   name: string;
   type: "rdp" | "amt" | "talos";
   talos?: { notAfter?: string };
+  agent?: boolean;
 };
 
 type SessionInfo = {
@@ -54,6 +56,8 @@ type SessionInfo = {
   ws: string;
   /** WebTransport の URL。サーバーが UDP で待っているときだけある */
   wt?: string;
+  /** エージェントの先の WebRTC に使う STUN。エージェントの先があるときだけある */
+  stun?: string[];
 };
 
 const $ = <T extends HTMLElement>(sel: string) =>
@@ -543,6 +547,13 @@ async function runSession(
       },
       url: session.ws,
       wt: session.wt,
+      // エージェントの先は、先に WebRTC で直接つなぐのを試す。だめなら上の mado の中継
+      rtc: session.targets.find((t) => t.name === login.target)?.agent
+        ? {
+            url: `/api/rtc/${encodeURIComponent(login.target)}`,
+            stun: session.stun ?? [],
+          }
+        : undefined,
       token,
       newToken: () => newToken(login.target),
       destination: login.target,
