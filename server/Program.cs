@@ -270,7 +270,7 @@ app.MapPost("/api/rtc/{name}", async (HttpContext ctx, string name) =>
         offer = null;
     }
     if (offer is not { Sdp.Length: > 0 }) return Text(400, "offer の SDP がありません");
-    var r = await agents.Offer(target, offer.Sdp, stun, ctx.RequestAborted);
+    var r = await agents.Offer(target, RtcCandidates.Filter(offer.Sdp), stun, ctx.RequestAborted);
     log.Write($"{user.Name}: rtc {target.Name} → {r.Status}{(r.Error is null ? "" : $"({r.Error})")}");
     return r.Sdp is { } answer ? Results.Json(new RtcSdp(answer), ApiJson.Default.RtcSdp) : Text(r.Status, r.Error ?? "");
 });

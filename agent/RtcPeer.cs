@@ -35,6 +35,8 @@ internal sealed class RtcPeer : IRelayChannel, IDisposable
     TaskCompletionSource? low;
     volatile bool closed;
     int disposed;
+    /// <summary>受けなかった DataChannel。Dispose で消す</summary>
+    readonly System.Collections.Concurrent.ConcurrentBag<int> rejected = [];
 
     RtcPeer(int pc, Action<string> log)
     {
@@ -177,7 +179,10 @@ internal sealed class RtcPeer : IRelayChannel, IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     static unsafe void OnLow(int id, nint ptr)
     {
-        try { Volatile.Read(ref Of(ptr)!.low)?.TrySetResult(); }
+        try
+        {
+            if (Of(ptr) is { } peer) Volatile.Read(ref peer.low)?.TrySetResult();
+        }
         catch { }
     }
 
@@ -188,6 +193,7 @@ internal sealed class RtcPeer : IRelayChannel, IDisposable
         {
             log($"rtc: DataChannel {label} は受けない");
             rtcClose(channel);
+            rejected.Add(channel);
             return;
         }
         rtcSetUserPointer(channel, ptr);
@@ -250,12 +256,16 @@ internal sealed class RtcPeer : IRelayChannel, IDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>DataChannel と PeerConnection を消す。呼び返しの中からは呼ばない(libdatachannel が呼び返しの終わりを待つ)</summary>
+    /// <summary>
+    /// DataChannel と PeerConnection を消す。呼び返しの中からは呼ばない(libdatachannel が呼び返しの終わりを待つ)。
+    /// rtcDelete と rtcDeletePeerConnection が返った後は呼び返しが来ない(DOC.md)ので、そのあとで GCHandle を放す
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         End();
         if (dc >= 0) rtcDelete(dc);
+        foreach (var id in rejected) rtcDelete(id);
         rtcDeletePeerConnection(pc);
         if (self.IsAllocated) self.Free();
     }

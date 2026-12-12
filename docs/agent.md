@@ -25,6 +25,7 @@ RDP のバイトは、ブラウザとエージェントが WebRTC の DataChanne
 2. ブラウザはいつもどおりログインし、種類 `agent` の先を選ぶ。設定の STUN(既定 `stun:stun.cloudflare.com:3478`。アカウントは要らず、RDP のバイトは通らない)で
    `RTCPeerConnection` を作って offer を作り、ICE の候補が揃うのを待つ(trickle にしない)
 3. ブラウザは offer を `POST /api/rtc/<先>` に送る。mado は今の `/ws` と同じく Origin・ログイン・先の種類(`agent`)を確かめ、offer と設定の STUN をエージェントに渡す(エージェントも CGNAT の内側なので、自分の外の住所の候補が要る)
+   mado は offer の候補のうち loopback・link-local・multicast・未指定の住所を落とし、20 までにする(エージェントの PC の中や同じリンクへ ICE の確かめを打たせない。家の網の住所は、同じ網からつなぐときに要るので残す)。
    offer と answer は `/agent` の同じ WebSocket で `{"rtc":{"id","sdp","stun"}}` と `{"answer":{"id","sdp"}}`(作れなければ `"error"`)。answer の id は offer を送ったエージェントからのものだけ受ける。
    エージェントは `/agent` を張るときに `X-Mado-Agent-Features: rtc` を付ける(libdatachannel を読めたときだけ)。無ければ mado は offer を送らずに 501 を返し、ブラウザはすぐ中継に移る
 4. エージェントは answer を作り、候補が揃ってから mado に返す。mado はそれをブラウザへの応答で返す。15 秒で諦める(候補を集めるのはどちらも 5 秒で切り、揃わなくても集まった分で送る。エージェントは STUN の候補が来たら 0.3 秒後に送る)

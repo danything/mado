@@ -256,3 +256,44 @@ internal sealed class PendingRelay(string agent)
 
 /// <summary>AgentHub.Offer の結果。200 なら Sdp が answer、ほかは Error に理由(ブラウザに返す)</summary>
 internal sealed record RtcResult(int Status, string? Sdp = null, string? Error = null);
+
+/// <summary>
+/// ブラウザの offer の候補を絞る。エージェントは offer の候補へ ICE の確かめ(STUN)を打つので、ログインした人が
+/// エージェントの PC の中(loopback)や同じリンク(link-local・multicast)へ UDP を打たせられないようにする。
+/// 家の網の住所(10/8 など)は、ブラウザとエージェントが同じ網にいるときに要るので残す。数は MaxCandidates まで
+/// </summary>
+internal static class RtcCandidates
+{
+    public const int MaxCandidates = 20;
+
+    public static string Filter(string sdp)
+    {
+        var lines = sdp.Split('\n');
+        var kept = new List<string>(lines.Length);
+        var count = 0;
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("a=candidate:", StringComparison.Ordinal) && (!Allowed(line.TrimEnd('\r')) || ++count > MaxCandidates)) continue;
+            kept.Add(line);
+        }
+        return string.Join('\n', kept);
+    }
+
+    /// <summary>a=candidate:&lt;foundation&gt; &lt;component&gt; &lt;transport&gt; &lt;priority&gt; &lt;address&gt; &lt;port&gt; typ …。address は IP か mDNS の名前</summary>
+    static bool Allowed(string line)
+    {
+        var f = line.Split(' ');
+        if (f.Length < 8 || f[6] != "typ") return false;
+        if (!System.Net.IPAddress.TryParse(f[4], out var ip)) return f[4].EndsWith(".local", StringComparison.OrdinalIgnoreCase);
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal) return false;
+        if (ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any)) return false;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            // 0/8、169.254/16(link-local)、224/4(multicast)と 240/4(予約・broadcast)
+            if (b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224) return false;
+        }
+        return true;
+    }
+}

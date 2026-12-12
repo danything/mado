@@ -278,4 +278,24 @@ public class AgentTests
         await c2.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
         await Task.WhenAll(od00, other).WaitAsync(TimeSpan.FromSeconds(10));
     }
+
+    [Test]
+    public async Task offer_の候補から_PC_の中と同じリンクへ向くものを落とす()
+    {
+        string Cand(string addr) => $"a=candidate:1 1 udp 2122260223 {addr} 50000 typ host generation 0";
+        var sdp = string.Join("\r\n",
+            "v=0", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+            Cand("192.168.1.10"), Cand("203.0.113.5"), Cand("2001:db8::1"), Cand("abcd-1234.local"),
+            Cand("127.0.0.1"), Cand("::1"), Cand("169.254.1.1"), Cand("fe80::1"), Cand("224.0.0.1"), Cand("ff02::1"),
+            Cand("0.0.0.0"), Cand("255.255.255.255"), Cand("::ffff:127.0.0.1"), Cand("not-an-ip"), "a=candidate:broken",
+            "a=end-of-candidates", "");
+        var got = RtcCandidates.Filter(sdp).Split("\r\n");
+        await Assert.That(got.Where(l => l.StartsWith("a=candidate:")).Select(l => l.Split(' ')[4]))
+            .IsEquivalentTo(["192.168.1.10", "203.0.113.5", "2001:db8::1", "abcd-1234.local"]);
+        await Assert.That(got).Contains("a=end-of-candidates");
+        await Assert.That(got[0]).IsEqualTo("v=0");
+
+        var many = string.Join("\r\n", Enumerable.Range(1, 30).Select(i => Cand($"10.0.0.{i}")));
+        await Assert.That(RtcCandidates.Filter(many).Split("\r\n").Length).IsEqualTo(RtcCandidates.MaxCandidates);
+    }
 }
