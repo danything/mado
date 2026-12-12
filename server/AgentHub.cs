@@ -89,8 +89,15 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         WebSocket ws;
         try
         {
-            await control.Send(JsonSerializer.Serialize(new AgentMessage(id), AgentJson.Default.AgentMessage), ct);
-            ws = await p.Opened.Task.WaitAsync(wait, ct);
+            var message = JsonSerializer.Serialize(new AgentMessage(id), AgentJson.Default.AgentMessage);
+            try { await control.Send(message, ct); }
+            // ちょうどつなぎ直したところなら、新しい 1 本で送り直す
+            catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException
+                && controls.TryGetValue(target.Name, out var now) && now != control)
+            {
+                await now.Send(message, ct);
+            }
+            ws =await p.Opened.Task.WaitAsync(wait, ct);
         }
         catch (Exception e) when (e is TimeoutException or WebSocketException or IOException or ObjectDisposedException)
         {
