@@ -16,32 +16,50 @@
   ],
   "packageRules": [
     {
-      "description": "web/web.targets のものは integrity と sha256 を Renovate が書き換えられず、ビルドか lint が落ちる (README の「版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない。tsc は 7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
+      "description": "web/web.targets と agent/libdatachannel.targets の版を上げたら、同じ枝で固定したハッシュ (npm の dist.integrity・GitHub のリリースの digest) を書き換える (scripts/renovate-post-upgrade.mjs。README の「版上げ」)",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": [
+        "typescript",
+        "oxlint",
+        "oxfmt",
+        "@xterm/xterm",
+        "@xterm/addon-fit",
+        "@sveti/blades",
+        "libdatachannel"
+      ],
+      "postUpgradeTasks": {
+        "commands": ["node scripts/renovate-post-upgrade.mjs"],
+        "fileFilters": ["web/web.targets", "agent/libdatachannel.targets"],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "tsc は別の PR にする。自動で入るので公開から 3 日待つ (乗っ取られた版が見つかって消されるのを待つ)。7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["typescript"],
       "allowedVersions": ">=7",
       "groupName": "typescript",
       "groupSlug": "typescript",
-      "automerge": false
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "oxlint と oxfmt (同じ日に出る)。上と同じく sha256 を手で書き換える",
+      "description": "oxlint と oxfmt (同じ日に出る)。別の PR にし、tsc と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["oxlint", "oxfmt"],
       "groupName": "oxc",
       "groupSlug": "oxc",
-      "automerge": false
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "画面が読む xterm.js・addon-fit・Blades CSS。上と同じく integrity を手で書き換える",
+      "description": "画面が読む xterm.js・addon-fit・Blades CSS。別の PR にし、tsc と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["@xterm/xterm", "@xterm/addon-fit", "@sveti/blades"],
       "groupName": "web vendor",
       "groupSlug": "web-vendor",
-      "automerge": false
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "エージェントの WebRTC の libdatachannel (datachannel.dll とソース)。上と同じく sha256 を手で書き換える",
+      "description": "エージェントの WebRTC の libdatachannel (datachannel.dll とソース)。CI では Windows の DataChannel を動かさない (e2e は手元) ので、自動ではマージしない",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["libdatachannel"],
       "groupName": "libdatachannel",
