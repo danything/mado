@@ -34,26 +34,29 @@
       }
     },
     {
-      "description": "tsc は別の PR にする。7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
+      "description": "tsc は別の PR にする。自動で入るので公開から 3 日待つ (乗っ取られた版が見つかって消されるのを待つ)。7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["typescript"],
       "allowedVersions": ">=7",
       "groupName": "typescript",
-      "groupSlug": "typescript"
+      "groupSlug": "typescript",
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "oxlint と oxfmt (同じ日に出る)。別の PR にする",
+      "description": "oxlint と oxfmt (同じ日に出る)。別の PR にし、tsc と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["oxlint", "oxfmt"],
       "groupName": "oxc",
-      "groupSlug": "oxc"
+      "groupSlug": "oxc",
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "画面が読む xterm.js・addon-fit・Blades CSS。別の PR にする",
+      "description": "画面が読む xterm.js・addon-fit・Blades CSS。別の PR にし、tsc と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["@xterm/xterm", "@xterm/addon-fit", "@sveti/blades"],
       "groupName": "web vendor",
-      "groupSlug": "web-vendor"
+      "groupSlug": "web-vendor",
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "エージェントの WebRTC の libdatachannel (datachannel.dll とソース)。CI では Windows の DataChannel を動かさない (e2e は手元) ので、自動ではマージしない",
