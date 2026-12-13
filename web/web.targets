@@ -6,8 +6,8 @@
       - TypeScript 7 の tsc: Go で書かれた 1 つの実行ファイル。型を確かめ、ファイルごとの ES モジュールを書き出す (束ねない)
       - oxlint と oxfmt: lint と整形。Rust の 1 つの実行ファイル (npm のものは Node が要るので GitHub のリリースから取る)
       - xterm.js・その addon-fit・Blades CSS: 画面がそのまま読むファイルを npm の tarball から取り出す
-    版は Renovate が上げる (renovate.json の customManagers)。integrity と sha256 は Renovate では上げられないので、版上げの PR は
-    ビルドが落ちる。そのときは README の「版上げ」のとおり書き換える。
+    版は Renovate が上げ、integrity と sha256 も同じ PR で書き換える (scripts/renovate-post-upgrade.mjs。
+    README の「版上げ」)。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=typescript -->

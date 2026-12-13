@@ -5,8 +5,8 @@
     datachannel.dll(OpenSSL を中に入れたもの)を取り出して mado-agent.exe の隣に置く。MSI(installer/mado-agent.wxs)にも入る。
     取ったものはリポジトリの直下の obj/vendor/ に置き、確かめた印(verified)があれば 2 回目からは通信しない(web/web.targets と同じ)。
     Linux(e2e)は OS に入れた libdatachannel.so を使う(tools/wt-e2e/Dockerfile がソースから作る)。
-    版は Renovate が上げる(renovate.json の customManagers)。sha256 は Renovate では上げられないので、版上げの PR はビルドが落ちる。
-    そのときは README の「版上げ」のとおり書き換える。
+    版は Renovate が上げ、sha256 も同じ PR で書き換える(scripts/renovate-post-upgrade.mjs。
+    README の「版上げ」)。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=github-releases depName=libdatachannel packageName=paullouisageneau/libdatachannel extractVersion=^v(?<version>.+)$ -->

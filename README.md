@@ -201,17 +201,10 @@ exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-lat
 
 #### 版上げ
 
-版は Renovate が上げるが、integrity と sha256 は書き換えられないので、版上げの PR はビルドか lint で落ちる(どれも別の PR になり、自動ではマージしない)。
-新しい版の値を `web/web.targets`(libdatachannel は `agent/libdatachannel.targets`)に入れて、PR の枝に push する。CI のエラーに出る「取れたもの」が linux-x64 の値と同じなのも確かめる。
-
-```shell
-curl -s https://registry.npmjs.org/@xterm/xterm/<版> | grep -o '"integrity":"[^"]*"'   # addon-fit・Blades も同じ
-for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
-  echo "$p $(curl -s https://registry.npmjs.org/@typescript/typescript-$p/<版> | grep -o '"integrity":"[^"]*"')"
-done
-gh release view oxlint_v<版> -R oxc-project/oxc --json assets -q '.assets[] | "\(.name) \(.digest)"'   # oxfmt は oxfmt_v<版>
-gh release view v<版> -R paullouisageneau/libdatachannel --json assets -q '.assets[] | "\(.name) \(.digest)"'   # windows-x64 の zip とソースの zip
-```
+版は Renovate が上げ、同じ PR の中で `scripts/renovate-post-upgrade.mjs` が `web/web.targets` と `agent/libdatachannel.targets` のハッシュを新しい版の公式の値
+(npm の `dist.integrity`、GitHub のリリースの `digest`)に書き換える(renovate.json の postUpgradeTasks。Renovate 側の許可は danything/gitops の
+`deploy/renovate/renovate.yaml` の `RENOVATE_ALLOWED_COMMANDS`)。ビルドと lint はその値と取ったファイルを照らす。手で直すときも同じスクリプトを動かす(`node scripts/renovate-post-upgrade.mjs`)。
+libdatachannel は CI で Windows の DataChannel を動かさないので自動ではマージしない(e2e を手元で通してから入れる)。
 
 - 使うのは x86_64 と aarch64 の `unknown-linux-gnu`・`pc-windows-msvc`・`apple-darwin`
 - oxlint と oxfmt の `$schema`(`.oxlintrc.json`・`.oxfmtrc.json`)は main を指すので書き換えない。新しい規則に引っかかったものを直す
