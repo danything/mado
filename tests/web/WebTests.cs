@@ -2,9 +2,6 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Playwright;
 
-// 試験はファイルごとに別のページで動く。同時に開くページは WebSuite.Slots で絞る
-[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
-
 namespace Mado.Web.Tests;
 
 /// <summary>web/ の試験 1 つ。File は書き出した web/ からの道(rdp/gfx.test.js)、Index は web/testing.ts の collect() の順</summary>

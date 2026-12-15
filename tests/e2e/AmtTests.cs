@@ -11,9 +11,10 @@ namespace Mado.E2E;
 /// 動かし方は docs/amt.md の「試験」。MADO_E2E=amt のときだけ動く
 /// </summary>
 [TestClass]
-[DoNotParallelize]
 public class AmtTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     const string Origin = "http://mado.test:8080";
     const string Password = "P@ssw0rd!";
     const string AmtRow = "label.target:has(input[value=\"z440-amt\"])";
@@ -75,7 +76,7 @@ public class AmtTests
         using var http = Http();
 
         // 1. 一覧に AMT の先と Talos の先が種類つきで出る
-        var session = JsonDocument.Parse(await (await http.SendAsync(Request(HttpMethod.Get, "/api/session", cookie, Origin))).Content.ReadAsStringAsync()).RootElement;
+        var session = JsonDocument.Parse(await (await http.SendAsync(Request(HttpMethod.Get, "/api/session", cookie, Origin), TestContext.CancellationToken)).Content.ReadAsStringAsync(TestContext.CancellationToken)).RootElement;
         var targets = session.GetProperty("targets").EnumerateArray().Select(t => (Name: t.GetProperty("name").GetString(), Type: t.GetProperty("type").GetString())).ToList();
         checks.Check(targets.Contains(("z440-amt", "amt")) && targets.Contains(("pc", "rdp")) && targets.Contains(("z440-talos", "talos")),
             $"/api/session の targets: {session.GetProperty("targets")}");
@@ -106,7 +107,7 @@ public class AmtTests
         // 4. 宛先の制限: RDP の先、無い先、Origin の違い、ログインなし
         Task<HttpResponseMessage> Post(string name, string? c, string? o, string body = "<x/>") =>
             http.SendAsync(Request(HttpMethod.Post, $"/api/amt/{Uri.EscapeDataString(name)}/wsman", c, o,
-                new StringContent(body, Encoding.UTF8, "application/soap+xml")));
+                new StringContent(body, Encoding.UTF8, "application/soap+xml")), TestContext.CancellationToken);
         checks.Check((int)(await Post("pc", cookie, Origin)).StatusCode == 404, "RDP の先には WS-Man を送らない (404)");
         checks.Check((int)(await Post("10.10.0.3", cookie, Origin)).StatusCode == 404, "アドレスでは送れない (404)");
         checks.Check((int)(await Post("z440-amt", cookie, "https://evil.example")).StatusCode == 403, "Origin が違えば 403");
@@ -131,13 +132,13 @@ public class AmtTests
 
         // 9. Talos の電源の操作: Origin・ログイン・先の種類・操作の名前を確かめる。偽の Talos API は受け付ける
         Task<HttpResponseMessage> Power(string name, string action, string? c, string? o) =>
-            http.SendAsync(Request(HttpMethod.Post, $"/api/talos/{Uri.EscapeDataString(name)}/{action}", c, o));
+            http.SendAsync(Request(HttpMethod.Post, $"/api/talos/{Uri.EscapeDataString(name)}/{action}", c, o), TestContext.CancellationToken);
         checks.Check((int)(await Power("z440-talos", "reboot", cookie, "https://evil.example")).StatusCode == 403, "Talos の電源: Origin が違えば 403");
         checks.Check((int)(await Power("z440-talos", "reboot", null, Origin)).StatusCode == 401, "Talos の電源: ログインなしは 401");
         checks.Check((int)(await Power("z440-amt", "reboot", cookie, Origin)).StatusCode == 404, "Talos の電源: AMT の先には動かさない (404)");
         checks.Check((int)(await Power("z440-talos", "upgrade", cookie, Origin)).StatusCode == 404, "Talos の電源: 決まった操作のほかは 404");
         var shutdown = await Power("z440-talos", "shutdown", cookie, Origin);
-        var sbody = await shutdown.Content.ReadAsStringAsync();
+        var sbody = await shutdown.Content.ReadAsStringAsync(TestContext.CancellationToken);
         var sj = JsonDocument.Parse(sbody).RootElement;
         checks.Check((int)shutdown.StatusCode == 200 && sj.GetProperty("ok").GetBoolean(),
             $"Talos の電源: talos の先なら Talos API に頼む ({(int)shutdown.StatusCode} {sbody})");

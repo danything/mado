@@ -12,6 +12,8 @@ namespace Mado.E2E;
 [TestClass]
 public class WebTransportTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     const string Origin = "https://mado.test";
 
     static string RelayToken(string target = "xrdp") => E2E.Sign(new()
@@ -269,7 +271,7 @@ public class WebTransportTests
         {
             ws = await Client("xrdp-agent", "https://mado.test:4443/wt");
             if (!ws.Contains("エージェントが mado につながっていない")) break;
-            await Task.Delay(2000);
+            await Task.Delay(2000, TestContext.CancellationToken);
         }
         checks.Check(ws.Contains("\"kind\":\"WebSocket\"") && !ws.Contains("\"certs\":0"), $"/ws でエージェントの先の RDP まで通る  {ws}");
         var wt = await Client("xrdp-agent", $"{Origin}/wt");
@@ -349,7 +351,7 @@ public class WebTransportTests
         var p2p = await Client("xrdp-agent");
         for (var i = 0; i < 30 && p2p.TryGetProperty("error", out var err) && err.GetString()!.Contains("エージェントが mado につながっていない"); i++)
         {
-            await Task.Delay(2000);
+            await Task.Delay(2000, TestContext.CancellationToken);
             p2p = await Client("xrdp-agent");
         }
         checks.Check(p2p.TryGetProperty("kind", out var k) && k.GetString() == "WebRTC"
