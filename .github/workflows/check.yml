@@ -26,7 +26,7 @@ jobs:
           restore-keys: check-${{ runner.os }}-
       # lint と整形(oxlint と oxfmt --check。直さず、差分があれば落とす)
       - run: dotnet msbuild server/Mado.csproj -t:Lint -nologo
-      # TUnit はテストプロジェクト自体が実行ファイル。server のビルドで画面も tsc で書き出す(型が合わなければ落ちる)
+      # MSTest.Sdk のテストプロジェクトはそれ自体が実行ファイル(Microsoft.Testing.Platform)。server のビルドで画面も tsc で書き出す(型が合わなければ落ちる)
       - run: dotnet run --project tests/Mado.Tests.csproj
       # 画面の試験(web/**/*.test.ts)。試験も入れて tsc で書き出し、Chromium で動かす
       - run: dotnet build tests/web/Mado.Web.Tests.csproj

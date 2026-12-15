@@ -1,16 +1,16 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="MSTest.Sdk">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
-    <!-- TUnit。テストプロジェクト自体が実行ファイル(Microsoft.Testing.Platform)なので dotnet run で走る -->
+    <!-- MSTest の解析器は Recommended で、警告も落とす -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <MSTestAnalysisMode>Recommended</MSTestAnalysisMode>
+    <!-- MSTest.Sdk。テストプロジェクト自体が実行ファイル(Microsoft.Testing.Platform)なので dotnet run で走る -->
     <OutputType>Exe</OutputType>
     <RootNamespace>Mado.Tests</RootNamespace>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="TUnit" Version="1.94.1" />
-  </ItemGroup>
   <ItemGroup>
     <!-- 画面の試験と e2e は別のプロジェクト(ブラウザが要る) -->
     <Compile Remove="web/**;e2e/**" />

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="MSTest.Sdk">
   <!--
     e2e。Linux のコンテナで動かした mado に、headless の Chromium と HttpClient でつなぐ。手で動かすもので CI では動かさない。
     どの組み合わせで動かすかは MADO_E2E で選ぶ(amt か wt。無ければ全部飛ばす)。動かし方は docs/amt.md と docs/rdp-client.md の「試験」:
@@ -11,6 +11,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
+    <!-- MSTest の解析器は Recommended で、警告も落とす -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <MSTestAnalysisMode>Recommended</MSTestAnalysisMode>
     <OutputType>Exe</OutputType>
     <RootNamespace>Mado.E2E</RootNamespace>
   </PropertyGroup>
@@ -18,7 +21,6 @@
     <!-- 偽の Talos API(FakeTalos.cs)に Kestrel を使う -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
-    <PackageReference Include="TUnit" Version="1.94.1" />
   </ItemGroup>
 
   <PropertyGroup>

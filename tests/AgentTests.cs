@@ -12,8 +12,11 @@ namespace Mado.Tests;
 /// エージェントの先への中継(AgentHub)。WebSocket は手元の TCP の上に両端を作る。
 /// エージェントの側は本物と同じく、回された口で Relay.Run を動かす(agent/AgentService.cs)
 /// </summary>
+[TestClass]
 public class AgentTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     static readonly byte[] Key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
     static readonly string Auth = "Bearer " + Convert.ToBase64String(Key);
     static readonly Target Od00 = new("OD00", "", 0, TargetKind.Agent, KeySha256: Convert.ToHexString(SHA256.HashData(Key)));
@@ -53,64 +56,64 @@ public class AgentTests
         return Der.ReadInteger(Der.Read(status.Value)!.Value);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 名前と鍵の_SHA_256_が合うときだけ通す()
     {
         var hub = Hub();
-        await Assert.That(hub.Authenticate("OD00", Auth)).IsEqualTo(Od00);
-        await Assert.That(hub.Authenticate("other", Auth)).IsNull();
-        await Assert.That(hub.Authenticate("nope", Auth)).IsNull();
-        await Assert.That(hub.Authenticate(null, Auth)).IsNull();
-        await Assert.That(hub.Authenticate("OD00", null)).IsNull();
-        await Assert.That(hub.Authenticate("OD00", Convert.ToBase64String(Key))).IsNull();
-        await Assert.That(hub.Authenticate("OD00", "Bearer !!")).IsNull();
-        await Assert.That(hub.Authenticate("OD00", "Bearer " + Convert.ToBase64String(new byte[32]))).IsNull();
+        Assert.AreEqual(Od00, hub.Authenticate("OD00", Auth));
+        Assert.IsNull(hub.Authenticate("other", Auth));
+        Assert.IsNull(hub.Authenticate("nope", Auth));
+        Assert.IsNull(hub.Authenticate(null, Auth));
+        Assert.IsNull(hub.Authenticate("OD00", null));
+        Assert.IsNull(hub.Authenticate("OD00", Convert.ToBase64String(Key)));
+        Assert.IsNull(hub.Authenticate("OD00", "Bearer !!"));
+        Assert.IsNull(hub.Authenticate("OD00", "Bearer " + Convert.ToBase64String(new byte[32])));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 同じ名前の_2_本目が来たら古いほうを閉じる()
     {
         var logs = new List<string>();
         var hub = Hub(logs);
         var (s1, c1) = await Pair();
         var first = hub.RunControl(Od00, s1, CancellationToken.None);
-        await Assert.That(hub.IsOnline("OD00")).IsTrue();
+        Assert.IsTrue(hub.IsOnline("OD00"));
         var (s2, c2) = await Pair();
         var second = hub.RunControl(Od00, s2, CancellationToken.None);
-        await first.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(hub.IsOnline("OD00")).IsTrue();
-        await Assert.That(second.IsCompleted).IsFalse();
+        await first.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsTrue(hub.IsOnline("OD00"));
+        Assert.IsFalse(second.IsCompleted);
         // 古いほうが閉じても、新しいほうは外さない
-        await Assert.That(hub.IsOnline("OD00")).IsTrue();
+        Assert.IsTrue(hub.IsOnline("OD00"));
 
         await c2.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await second.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(hub.IsOnline("OD00")).IsFalse();
-        await Assert.That(logs).Contains("agent open: OD00(前の接続を閉じる)");
+        await second.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsFalse(hub.IsOnline("OD00"));
+        Assert.Contains("agent open: OD00(前の接続を閉じる)", logs);
         c1.Dispose();
     }
 
-    [Test]
+    [TestMethod]
     public async Task エージェントの先でなければ回さない()
     {
         var hub = Hub();
         var ch = new FakeChannel();
-        await Assert.That(await hub.Divert(new Target("pc", "127.0.0.1", 3389), ch, [], _ => { }, CancellationToken.None)).IsFalse();
-        await Assert.That(ch.Closed).IsFalse();
+        Assert.IsFalse(await hub.Divert(new Target("pc", "127.0.0.1", 3389), ch, [], _ => { }, CancellationToken.None));
+        Assert.IsFalse(ch.Closed);
     }
 
-    [Test]
+    [TestMethod]
     public async Task エージェントがいなければ_503()
     {
         var logs = new List<string>();
         var ch = new FakeChannel();
-        await Assert.That(await Hub().Divert(Od00, ch, [], logs.Add, CancellationToken.None)).IsTrue();
-        await Assert.That(await ErrorStatus(ch)).IsEqualTo(503UL);
-        await Assert.That(ch.Closed).IsTrue();
-        await Assert.That(logs.Single()).Contains("offline");
+        Assert.IsTrue(await Hub().Divert(Od00, ch, [], logs.Add, CancellationToken.None));
+        Assert.AreEqual(503UL, await ErrorStatus(ch));
+        Assert.IsTrue(ch.Closed);
+        Assert.Contains("offline", logs.Single());
     }
 
-    [Test]
+    [TestMethod]
     public async Task エージェントが中継を張りに来なければ_504_で_id_も消える()
     {
         var hub = Hub(wait: TimeSpan.FromMilliseconds(200));
@@ -119,14 +122,14 @@ public class AgentTests
         var ch = new FakeChannel();
         var divert = hub.Divert(Od00, ch, [], _ => { }, CancellationToken.None);
         var id = await ReadRelayId(c);
-        await divert.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(await ErrorStatus(ch)).IsEqualTo(504UL);
-        await Assert.That(hub.Claim(Od00, id)).IsNull();
+        await divert.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual(504UL, await ErrorStatus(ch));
+        Assert.IsNull(hub.Claim(Od00, id));
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await control.WaitAsync(TimeSpan.FromSeconds(10));
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 中継の_id_は出したエージェントが_1_度だけ使える()
     {
         var hub = Hub();
@@ -135,31 +138,31 @@ public class AgentTests
         var ch = new FakeChannel();
         var divert = hub.Divert(Od00, ch, [1, 2, 3], _ => { }, CancellationToken.None);
         var id = await ReadRelayId(c);
-        await Assert.That(hub.Claim(Other, id)).IsNull();
+        Assert.IsNull(hub.Claim(Other, id));
         var relay = hub.Claim(Od00, id);
-        await Assert.That(relay).IsNotNull();
-        await Assert.That(hub.Claim(Od00, id)).IsNull();
+        Assert.IsNotNull(relay);
+        Assert.IsNull(hub.Claim(Od00, id));
 
         // 受けた要求のバイトがそのまま届き、あとは両方向に流れる
         var (rs, rc) = await Pair();
         var attached = relay!.Attach(rs);
         var agent = new WebSocketChannel(rc);
         var buf = new byte[16];
-        await Assert.That(await agent.ReceiveAsync(buf, CancellationToken.None)).IsEqualTo(3);
-        await Assert.That(buf[..3].SequenceEqual(new byte[] { 1, 2, 3 })).IsTrue();
+        Assert.AreEqual(3, await agent.ReceiveAsync(buf, CancellationToken.None));
+        Assert.IsTrue(buf[..3].SequenceEqual(new byte[] { 1, 2, 3 }));
         await agent.SendAsync("back"u8.ToArray(), CancellationToken.None);
-        await Assert.That(Encoding.ASCII.GetString(await ch.Take(4))).IsEqualTo("back");
+        Assert.AreEqual("back", Encoding.ASCII.GetString(await ch.Take(4)));
 
         ch.End();
-        await divert.WaitAsync(TimeSpan.FromSeconds(10));
-        await attached.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.Closed).IsTrue();
+        await divert.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        await attached.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsTrue(ch.Closed);
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await control.WaitAsync(TimeSpan.FromSeconds(10));
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
     /// <summary>ブラウザ → mado(Relay.Run と Divert)→ エージェント(Relay.Run)→ 偽の RDP。RDCleanPath の応答と、その後のバイトが通る</summary>
-    [Test]
+    [TestMethod]
     public async Task ブラウザからエージェントの先の_RDP_まで通る()
     {
         var hub = Hub();
@@ -179,18 +182,18 @@ public class AgentTests
         var agent = Relay.Run(new WebSocketChannel(rc), _ => rdpTarget, _ => { }, CancellationToken.None);
 
         var resp = await browser.TakePdu();
-        await Assert.That(Der.ReadAll(resp.Value).Any(f => f.Tag == Der.Context(7))).IsTrue();
+        Assert.Contains(f => f.Tag == Der.Context(7), Der.ReadAll(resp.Value));
         browser.Feed("hi"u8.ToArray());
-        await Assert.That(Encoding.ASCII.GetString(await browser.Take(2))).IsEqualTo("HI");
+        Assert.AreEqual("HI", Encoding.ASCII.GetString(await browser.Take(2)));
 
         browser.End();
-        await mado.WaitAsync(TimeSpan.FromSeconds(10));
-        await attached.WaitAsync(TimeSpan.FromSeconds(10));
-        await agent.WaitAsync(TimeSpan.FromSeconds(10));
+        await mado.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        await attached.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        await agent.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
         l.Stop();
-        await rdp.WaitAsync(TimeSpan.FromSeconds(10));
+        await rdp.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await control.WaitAsync(TimeSpan.FromSeconds(10));
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
     // ---- WebRTC の offer と answer(AgentHub.Offer)----
@@ -211,7 +214,7 @@ public class AgentTests
         agent.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new AgentReply(answer), AgentJson.Default.AgentReply),
             WebSocketMessageType.Text, true, CancellationToken.None);
 
-    [Test]
+    [TestMethod]
     public async Task offer_はエージェントに回り_answer_が返る()
     {
         var hub = RtcHub();
@@ -219,30 +222,30 @@ public class AgentTests
         var control = hub.RunControl(Od00, s, CancellationToken.None, rtc: true);
         var offer = hub.Offer(Od00, "v=0 offer", ["stun:stun.example:3478"], CancellationToken.None);
         var got = await ReadOffer(c);
-        await Assert.That(got.Sdp).IsEqualTo("v=0 offer");
-        await Assert.That(got.Stun).IsEquivalentTo(["stun:stun.example:3478"]);
+        Assert.AreEqual("v=0 offer", got.Sdp);
+        Assert.AreSequenceEqual(["stun:stun.example:3478"], got.Stun);
         await Reply(c, new RtcAnswer(got.Id, Sdp: "v=0 answer"));
-        var r = await offer.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(r).IsEqualTo(new RtcResult(200, "v=0 answer"));
+        var r = await offer.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual(new RtcResult(200, "v=0 answer"), r);
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await control.WaitAsync(TimeSpan.FromSeconds(10));
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task エージェントがいなければ_503_で_WebRTC_に答えられなければ_501()
     {
         var hub = RtcHub();
-        await Assert.That((await hub.Offer(Od00, "v=0", [], CancellationToken.None)).Status).IsEqualTo(503);
+        Assert.AreEqual(503, (await hub.Offer(Od00, "v=0", [], CancellationToken.None)).Status);
         var (s, c) = await Pair();
         // v0.20 のエージェントは X-Mado-Agent-Features を付けない。offer を送らずにすぐ断る
         var control = hub.RunControl(Od00, s, CancellationToken.None);
-        await Assert.That((await hub.Offer(Od00, "v=0", [], CancellationToken.None)).Status).IsEqualTo(501);
-        await Assert.That((await hub.Offer(new Target("pc", "127.0.0.1", 3389), "v=0", [], CancellationToken.None)).Status).IsEqualTo(404);
+        Assert.AreEqual(501, (await hub.Offer(Od00, "v=0", [], CancellationToken.None)).Status);
+        Assert.AreEqual(404, (await hub.Offer(new Target("pc", "127.0.0.1", 3389), "v=0", [], CancellationToken.None)).Status);
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await control.WaitAsync(TimeSpan.FromSeconds(10));
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 作れなければ_502_で_answer_が来なければ_504()
     {
         var hub = RtcHub(TimeSpan.FromMilliseconds(300));
@@ -250,19 +253,19 @@ public class AgentTests
         var control = hub.RunControl(Od00, s, CancellationToken.None, rtc: true);
         var failed = hub.Offer(Od00, "v=0", [], CancellationToken.None);
         await Reply(c, new RtcAnswer((await ReadOffer(c)).Id, Error: "libdatachannel を読めない"));
-        await Assert.That(await failed.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(new RtcResult(502, Error: "libdatachannel を読めない"));
+        Assert.AreEqual(new RtcResult(502, Error: "libdatachannel を読めない"), await failed.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
 
         var silent = hub.Offer(Od00, "v=0", [], CancellationToken.None);
         var id = (await ReadOffer(c)).Id;
-        await Assert.That((await silent.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsEqualTo(504);
+        Assert.AreEqual(504, (await silent.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken)).Status);
         // 待ち終えた id への answer は捨てる(接続は切らない)
         await Reply(c, new RtcAnswer(id, Sdp: "late"));
-        await Assert.That(hub.IsOnline("OD00")).IsTrue();
+        Assert.IsTrue(hub.IsOnline("OD00"));
         await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await control.WaitAsync(TimeSpan.FromSeconds(10));
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task ほかのエージェントへの_offer_には答えられない()
     {
         var hub = RtcHub(TimeSpan.FromMilliseconds(500));
@@ -273,13 +276,13 @@ public class AgentTests
         var offer = hub.Offer(Od00, "v=0", [], CancellationToken.None);
         var id = (await ReadOffer(c1)).Id;
         await Reply(c2, new RtcAnswer(id, Sdp: "forged"));
-        await Assert.That((await offer.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsEqualTo(504);
+        Assert.AreEqual(504, (await offer.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken)).Status);
         await c1.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
         await c2.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-        await Task.WhenAll(od00, other).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAll(od00, other).WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task offer_の候補から_PC_の中と同じリンクへ向くものを落とす()
     {
         string Cand(string addr) => $"a=candidate:1 1 udp 2122260223 {addr} 50000 typ host generation 0";
@@ -290,12 +293,11 @@ public class AgentTests
             Cand("0.0.0.0"), Cand("255.255.255.255"), Cand("::ffff:127.0.0.1"), Cand("not-an-ip"), "a=candidate:broken",
             "a=end-of-candidates", "");
         var got = RtcCandidates.Filter(sdp).Split("\r\n");
-        await Assert.That(got.Where(l => l.StartsWith("a=candidate:")).Select(l => l.Split(' ')[4]))
-            .IsEquivalentTo(["192.168.1.10", "203.0.113.5", "2001:db8::1", "abcd-1234.local"]);
-        await Assert.That(got).Contains("a=end-of-candidates");
-        await Assert.That(got[0]).IsEqualTo("v=0");
+        Assert.AreSequenceEqual(["192.168.1.10", "203.0.113.5", "2001:db8::1", "abcd-1234.local"], got.Where(l => l.StartsWith("a=candidate:")).Select(l => l.Split(' ')[4]));
+        Assert.Contains("a=end-of-candidates", got);
+        Assert.AreEqual("v=0", got[0]);
 
         var many = string.Join("\r\n", Enumerable.Range(1, 30).Select(i => Cand($"10.0.0.{i}")));
-        await Assert.That(RtcCandidates.Filter(many).Split("\r\n").Length).IsEqualTo(RtcCandidates.MaxCandidates);
+        Assert.HasCount(RtcCandidates.MaxCandidates, RtcCandidates.Filter(many).Split("\r\n"));
     }
 }

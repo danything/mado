@@ -10,8 +10,11 @@ namespace Mado.Tests;
 /// AMT の中継。WS-Man は偽の AMT(Digest を確かめる HTTP)に送り、Authorization と WWW-Authenticate がそのまま通ることを見る。
 /// SOL(リダイレクト)は最初の行のトークンで先を決め、そのあとのバイトが両方向に流れることを見る
 /// </summary>
+[TestClass]
 public class AmtTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     const string User = "admin", Pass = "P@ssw0rd!", Realm = "Digest:0123456789ABCDEF";
 
     static string Md5(string s) => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(s)));
@@ -111,38 +114,39 @@ public class AmtTests
 
     static Target AmtTarget(int port) => new("z440", "127.0.0.1", port, TargetKind.Amt);
 
-    [Test]
+    [TestMethod]
     public async Task WS_Man_は_401_の_challenge_を返し_Digest_を付ければ通す()
     {
         using var amt = new FakeAmtHttp();
         using var wsman = new AmtWsman();
         var body = "<Envelope>RequestPowerStateChange_INPUT<r:PowerState>8</r:PowerState></Envelope>"u8.ToArray();
         var first = await wsman.Send(AmtTarget(amt.Port), null, "application/soap+xml; charset=utf-8", body, CancellationToken.None);
-        await Assert.That(first.Status).IsEqualTo(401);
-        await Assert.That(first.Authenticate).IsEqualTo($"Digest realm=\"{Realm}\", nonce=\"{amt.Nonce}\", stale=\"false\", qop=\"auth\"");
+        Assert.AreEqual(401, first.Status);
+        Assert.AreEqual($"Digest realm=\"{Realm}\", nonce=\"{amt.Nonce}\", stale=\"false\", qop=\"auth\"", first.Authenticate);
 
         var auth = Authorization(amt.Nonce, Pass);
         var ok = await wsman.Send(AmtTarget(amt.Port), auth, "application/soap+xml; charset=utf-8", body, CancellationToken.None);
-        await Assert.That(ok.Status).IsEqualTo(200);
-        await Assert.That(Encoding.UTF8.GetString(ok.Body)).IsEqualTo("<Envelope>ok</Envelope>");
-        await Assert.That(ok.ContentType).Contains("application/soap+xml");
+        Assert.AreEqual(200, ok.Status);
+        Assert.AreEqual("<Envelope>ok</Envelope>", Encoding.UTF8.GetString(ok.Body));
+        Assert.IsNotNull(ok.ContentType);
+        Assert.Contains("application/soap+xml", ok.ContentType);
         // Authorization は書き換えずに届く。行き先はいつも /wsman
-        await Assert.That(amt.Authorizations[^1]).IsEqualTo(auth);
-        await Assert.That(amt.Paths.All(p => p == "/wsman")).IsTrue();
-        await Assert.That(Amt.PowerRequest(body)).IsEqualTo("8");
+        Assert.AreEqual(auth, amt.Authorizations[^1]);
+        Assert.IsTrue(amt.Paths.All(p => p == "/wsman"));
+        Assert.AreEqual("8", Amt.PowerRequest(body));
     }
 
-    [Test]
+    [TestMethod]
     public async Task WS_Man_はパスワードが違えば_401_のまま()
     {
         using var amt = new FakeAmtHttp();
         using var wsman = new AmtWsman();
         var r = await wsman.Send(AmtTarget(amt.Port), Authorization(amt.Nonce, "wrong"), null, "<x/>"u8.ToArray(), CancellationToken.None);
-        await Assert.That(r.Status).IsEqualTo(401);
-        await Assert.That(r.Authenticate).IsNotNull();
+        Assert.AreEqual(401, r.Status);
+        Assert.IsNotNull(r.Authenticate);
     }
 
-    [Test]
+    [TestMethod]
     public async Task WS_Man_の返事が大きすぎれば断る()
     {
         using var amt = new FakeAmtHttp { ResponseBody = new string('x', AmtWsman.MaxResponse + 1) };
@@ -151,7 +155,7 @@ public class AmtTests
             wsman.Send(AmtTarget(amt.Port), Authorization(amt.Nonce, Pass), null, "<x/>"u8.ToArray(), CancellationToken.None));
     }
 
-    [Test]
+    [TestMethod]
     public async Task WS_Man_は_RDP_の先には送らない()
     {
         using var wsman = new AmtWsman();
@@ -159,14 +163,14 @@ public class AmtTests
             wsman.Send(new Target("pc", "127.0.0.1", 3389), null, null, [], CancellationToken.None));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 電源の操作でない本文はログに残さない()
     {
-        await Assert.That(Amt.PowerRequest("<Enumerate/>"u8)).IsNull();
-        await Assert.That(Amt.PowerRequest("<h:RequestPowerStateChange_INPUT><h:PowerState> 10 </h:PowerState>"u8)).IsEqualTo("10");
+        Assert.IsNull(Amt.PowerRequest("<Enumerate/>"u8));
+        Assert.AreEqual("10", Amt.PowerRequest("<h:RequestPowerStateChange_INPUT><h:PowerState> 10 </h:PowerState>"u8));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 証明書の指紋は書いたときだけ確かめる()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -174,10 +178,10 @@ public class AmtTests
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         var fp = Convert.ToHexString(SHA256.HashData(cert.RawData));
         var t = new Target("a", "h", Target.AmtHttps, TargetKind.Amt, true);
-        await Assert.That(Amt.CheckCert(t, cert)).IsTrue();
-        await Assert.That(Amt.CheckCert(t with { CertSha256 = fp }, cert)).IsTrue();
-        await Assert.That(Amt.CheckCert(t with { CertSha256 = new string('0', 64) }, cert)).IsFalse();
-        await Assert.That(Amt.CheckCert(t with { CertSha256 = fp }, null)).IsFalse();
+        Assert.IsTrue(Amt.CheckCert(t, cert));
+        Assert.IsTrue(Amt.CheckCert(t with { CertSha256 = fp }, cert));
+        Assert.IsFalse(Amt.CheckCert(t with { CertSha256 = new string('0', 64) }, cert));
+        Assert.IsFalse(Amt.CheckCert(t with { CertSha256 = fp }, null));
     }
 
     // ---- SOL(リダイレクト) ----
@@ -255,7 +259,7 @@ public class AmtTests
         return (l, new Target("z440", "127.0.0.1", ((IPEndPoint)l.LocalEndpoint).Port, TargetKind.Amt));
     }
 
-    [Test]
+    [TestMethod]
     public async Task SOL_はトークンの行のあとを_AMT_にそのまま流す()
     {
         var (l, target) = ListenRedirect();
@@ -268,17 +272,17 @@ public class AmtTests
         ch.Feed("tok"u8.ToArray());
         ch.Feed("en\n\x10sol"u8.ToArray());
         var back = await ch.Take(4);
-        await Assert.That(seen).IsEqualTo("token");
-        await Assert.That(Encoding.ASCII.GetString(back)).IsEqualTo("\x10SOL");
+        Assert.AreEqual("token", seen);
+        Assert.AreEqual("\x10SOL", Encoding.ASCII.GetString(back));
         ch.Feed("abc"u8.ToArray());
-        await Assert.That(Encoding.ASCII.GetString(await ch.Take(3))).IsEqualTo("ABC");
+        Assert.AreEqual("ABC", Encoding.ASCII.GetString(await ch.Take(3)));
         ch.End();
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
         l.Stop();
-        await Assert.That(await amt.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo("\x10solabc");
+        Assert.AreEqual("\x10solabc", await amt.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
     }
 
-    [Test]
+    [TestMethod]
     public async Task SOL_は_RDP_の先や通らないトークンでは閉じる()
     {
         foreach (var t in new Target?[] { null, new Target("pc", "127.0.0.1", 3389) })
@@ -287,32 +291,32 @@ public class AmtTests
             var logs = new List<string>();
             var relay = AmtRelay.Run(ch, _ => t, logs.Add, CancellationToken.None);
             ch.Feed("bad\n"u8.ToArray());
-            await relay.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.That(ch.CloseReason).IsEqualTo("token rejected");
+            await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+            Assert.AreEqual("token rejected", ch.CloseReason);
         }
     }
 
-    [Test]
+    [TestMethod]
     public async Task SOL_はトークンが来なければ時間切れで閉じる()
     {
         var ch = new FakeChannel();
         var relay = AmtRelay.Run(ch, _ => throw new InvalidOperationException("呼ばれない"), _ => { }, CancellationToken.None, TimeSpan.FromMilliseconds(100));
         ch.Feed("tok"u8.ToArray());
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.CloseReason).IsEqualTo("token timeout");
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual("token timeout", ch.CloseReason);
     }
 
-    [Test]
+    [TestMethod]
     public async Task SOL_は長すぎるトークンを断る()
     {
         var ch = new FakeChannel();
         var relay = AmtRelay.Run(ch, _ => throw new InvalidOperationException("呼ばれない"), _ => { }, CancellationToken.None);
         ch.Feed(new byte[5000]);
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.CloseReason).IsEqualTo("token too large");
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual("token too large", ch.CloseReason);
     }
 
-    [Test]
+    [TestMethod]
     public async Task SOL_は_AMT_に届かなければ理由を付けて閉じる()
     {
         var (l, target) = ListenRedirect();
@@ -320,7 +324,7 @@ public class AmtTests
         var ch = new FakeChannel();
         var relay = AmtRelay.Run(ch, _ => target, _ => { }, CancellationToken.None, redirectPort: _ => target.Port);
         ch.Feed("tok\n"u8.ToArray());
-        await relay.WaitAsync(TimeSpan.FromSeconds(30));
-        await Assert.That(ch.CloseReason).IsEqualTo("cannot reach AMT");
+        await relay.WaitAsync(TimeSpan.FromSeconds(30), TestContext.CancellationToken);
+        Assert.AreEqual("cannot reach AMT", ch.CloseReason);
     }
 }

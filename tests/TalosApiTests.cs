@@ -16,7 +16,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
-using TUnit.Core.Enums;
 
 namespace Mado.Tests;
 
@@ -25,8 +24,11 @@ namespace Mado.Tests;
 /// 番号を .proto(server/talos/proto/)と突き合わせ、偽の gRPC のサーバー(Kestrel)と話し、TLS は OpenSSL(Linux)と SslStream を試す。
 /// Ed25519 の鍵は .NET で作れないので、openssl のコマンドがあるとき(Linux の CI とコンテナ)だけ試す
 /// </summary>
+[TestClass]
 public class TalosApiTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     // ---- .proto との突き合わせ ----
 
     static string ProtoDir()
@@ -39,7 +41,7 @@ public class TalosApiTests
         throw new DirectoryNotFoundException("server/talos/proto");
     }
 
-    [Test]
+    [TestMethod]
     public async Task 使う番号は_proto_の番号と同じ()
     {
         var dir = ProtoDir();
@@ -56,43 +58,42 @@ public class TalosApiTests
         var checkedCount = 0;
         foreach (var type in typeof(TalosProto.Fields).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
         {
-            await Assert.That(fields.ContainsKey(type.Name)).IsTrue().Because($"message {type.Name} が .proto に無い");
+            Assert.IsTrue(fields.ContainsKey(type.Name), $"message {type.Name} が .proto に無い");
             foreach (var f in type.GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral))
             {
-                await Assert.That(fields[type.Name].TryGetValue(f.Name, out var n) ? n : -1).IsEqualTo((int)f.GetRawConstantValue()!)
-                    .Because($"{type.Name}.{f.Name}");
+                Assert.AreEqual((int)f.GetRawConstantValue()!, fields[type.Name].TryGetValue(f.Name, out var n) ? n : -1, $"{type.Name}.{f.Name}");
                 checkedCount++;
             }
         }
-        await Assert.That(checkedCount).IsGreaterThan(40);
+        Assert.IsGreaterThan(40, checkedCount);
         // MPL-2.0 の表記が残っていること
         foreach (var text in protos)
-            await Assert.That(text).Contains("https://mozilla.org/MPL/2.0/");
+            Assert.Contains("https://mozilla.org/MPL/2.0/", text);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 手で書いたバイトを読める()
     {
         // LoadAvgResponse{ messages: [ LoadAvg{ load1: 1.5, load5: 0.25 } ] }。double は fixed64(リトルエンディアン)
         byte[] inner = [0x11, .. BitConverter.GetBytes(1.5), 0x19, .. BitConverter.GetBytes(0.25)];
         byte[] response = [0x0a, (byte)inner.Length, .. inner];
-        await Assert.That(TalosProto.LoadAvg(response)).IsEqualTo(new TalosLoad(1.5, 0.25, 0));
+        Assert.AreEqual(new TalosLoad(1.5, 0.25, 0), TalosProto.LoadAvg(response));
         // HostnameResponse{ messages: [ Hostname{ hostname: "z" } ] }、知らないフィールド(99、varint)は読み飛ばす
         byte[] host = [0x0a, 0x06, 0x12, 0x01, (byte)'z', 0x98, 0x06, 0x01];
-        await Assert.That(TalosProto.Hostname(host)).IsEqualTo("z");
+        Assert.AreEqual("z", TalosProto.Hostname(host));
         // DmesgRequest{ follow: true }
-        await Assert.That(TalosProto.DmesgRequest(follow: true, tail: false)).IsEquivalentTo(new byte[] { 0x08, 0x01 });
+        Assert.AreSequenceEqual(new byte[] { 0x08, 0x01 }, TalosProto.DmesgRequest(follow: true, tail: false));
         // 壊れた形は失敗にする
-        await Assert.That(() => TalosProto.Hostname([0x0a, 0x10, 0x12])).Throws<TalosApiException>();
+        Assert.Throws<TalosApiException>(() => TalosProto.Hostname([0x0a, 0x10, 0x12]));
     }
 
-    [Test]
+    [TestMethod]
     public async Task metadata_の_error_は失敗にする()
     {
         // apid がノードに回せなかったとき
         var response = new ProtoWriter().Message(1, m => m.Message(1, md => md.String(2, "node unreachable"))).ToArray();
         var e = Assert.Throws<TalosApiException>(() => TalosProto.Hostname(response));
-        await Assert.That(e.Message).IsEqualTo("node unreachable");
+        Assert.AreEqual("node unreachable", e.Message);
     }
 
     // ---- 偽の gRPC のサーバー ----
@@ -171,7 +172,7 @@ public class TalosApiTests
 
     static async Task Write(HttpResponse res, byte[] message) => await res.Body.WriteAsync(Frame(message));
 
-    [Test]
+    [TestMethod]
     public async Task 入口が断れば次の入口につなぐ()
     {
         await using var fake = await FakeTalos.Start(async (_, _, res) =>
@@ -190,11 +191,11 @@ public class TalosApiTests
             await s.ConnectAsync(IPAddress.Loopback, fake.Port, ct);
             return new NetworkStream(s, ownsSocket: true);
         });
-        await Assert.That(await c.Hostname(default)).IsEqualTo("z");
-        await Assert.That(tried).IsEquivalentTo(["a", "b", "c"]);
+        Assert.AreEqual("z", await c.Hostname(default));
+        Assert.AreSequenceEqual(["a", "b", "c"], tried);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 返事を読んで型にする()
     {
         await using var fake = await FakeTalos.Start(async (method, _, res) =>
@@ -233,31 +234,30 @@ public class TalosApiTests
             return 0;
         });
         using var c = Plain(fake.Port);
-        await Assert.That((await c.Version(default)).Tag).IsEqualTo("v1.15.0");
-        await Assert.That(await c.Memory(default)).IsEqualTo(new TalosMemory(32UL << 30, 0, 16UL << 30, 0, 1UL << 20));
+        Assert.AreEqual("v1.15.0", (await c.Version(default)).Tag);
+        Assert.AreEqual(new TalosMemory(32UL << 30, 0, 16UL << 30, 0, 1UL << 20), await c.Memory(default));
         var stat = await c.SystemStat(default);
-        await Assert.That(stat.BootTime).IsEqualTo(1_700_000_000UL);
-        await Assert.That(stat.Cores).IsEqualTo(2);
-        await Assert.That(stat.ProcsRunning).IsEqualTo(3UL);
-        await Assert.That(stat.CpuTotal!.Total).IsEqualTo(1000.0);
-        await Assert.That(stat.CpuTotal.Busy).IsEqualTo(150.0);
+        Assert.AreEqual(1_700_000_000UL, stat.BootTime);
+        Assert.AreEqual(2, stat.Cores);
+        Assert.AreEqual(3UL, stat.ProcsRunning);
+        Assert.AreEqual(1000.0, stat.CpuTotal!.Total);
+        Assert.AreEqual(150.0, stat.CpuTotal.Busy);
         var procs = await c.Processes(default);
-        await Assert.That(procs[0]).IsEqualTo(new TalosProcess(1, "S", 2, 1.5, 4096, "init", "/sbin/init"));
-        await Assert.That(procs[1].Command).IsEqualTo("kubelet");
+        Assert.AreEqual(new TalosProcess(1, "S", 2, 1.5, 4096, "init", "/sbin/init"), procs[0]);
+        Assert.AreEqual("kubelet", procs[1].Command);
         var services = await c.ServiceList(default);
-        await Assert.That(services.Select(s => (s.Id, s.HealthUnknown, s.Healthy, s.HealthMessage)))
-            .IsEquivalentTo([("etcd", false, true, ""), ("udevd", true, false, ""), ("cri", false, false, "not ready"), ("machined", true, false, "")]);
+        Assert.AreSequenceEqual([("etcd", false, true, ""), ("udevd", true, false, ""), ("cri", false, false, "not ready"), ("machined", true, false, "")], services.Select(s => (s.Id, s.HealthUnknown, s.Healthy, s.HealthMessage)));
         // 頼みは gRPC の形(content-type、node のメタデータ、空の本文)
         var call = fake.Calls.First(x => x.Method == "Version");
-        await Assert.That(call.ContentType).IsEqualTo("application/grpc");
-        await Assert.That(call.Node).IsEqualTo("10.0.0.2");
-        await Assert.That(call.Request).IsEmpty();
+        Assert.AreEqual("application/grpc", call.ContentType);
+        Assert.AreEqual("10.0.0.2", call.Node);
+        Assert.IsEmpty(call.Request);
         // 知らないメソッドの失敗(Unimplemented)は TalosApiException
-        var e = Assert.Throws<TalosApiException>(() => c.LoadAvg(default).GetAwaiter().GetResult());
-        await Assert.That(e.Code).IsEqualTo(12);
+        var e = await Assert.ThrowsAsync<TalosApiException>(() => c.LoadAvg(TestContext.CancellationToken));
+        Assert.AreEqual(12, e.Code);
     }
 
-    [Test]
+    [TestMethod]
     public async Task ログは流れてきた順に受け取り_頼みに_follow_と行数を入れる()
     {
         await using var fake = await FakeTalos.Start(async (method, _, res) =>
@@ -265,7 +265,7 @@ public class TalosApiTests
             foreach (var line in new[] { "a\n", "b\nc", "\n" })
             {
                 await Write(res, new ProtoWriter().Bytes(2, Encoding.UTF8.GetBytes(line)).ToArray());
-                await res.Body.FlushAsync();
+                await res.Body.FlushAsync(TestContext.CancellationToken);
             }
             return 0;
         });
@@ -273,35 +273,35 @@ public class TalosApiTests
         var chunks = new List<string>();
         await foreach (var b in c.ServiceLogs("machined", 200, default))
             chunks.Add(Encoding.UTF8.GetString(b));
-        await Assert.That(chunks).IsEquivalentTo(["a\n", "b\nc", "\n"]);
+        Assert.AreSequenceEqual(["a\n", "b\nc", "\n"], chunks);
         var req = fake.Calls.Single(x => x.Method == "Logs").Request;
-        await Assert.That(req).IsEquivalentTo(TalosProto.LogsRequest("system", "machined", true, 200));
+        Assert.AreSequenceEqual(TalosProto.LogsRequest("system", "machined", true, 200), req);
         var dmesg = new List<string>();
         await foreach (var b in c.Dmesg(default)) dmesg.Add(Encoding.UTF8.GetString(b));
-        await Assert.That(dmesg.Count).IsEqualTo(3);
-        await Assert.That(fake.Calls.Single(x => x.Method == "Dmesg").Request).IsEquivalentTo(new byte[] { 0x08, 0x01 });
+        Assert.HasCount(3, dmesg);
+        Assert.AreSequenceEqual(new byte[] { 0x08, 0x01 }, fake.Calls.Single(x => x.Method == "Dmesg").Request);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 権限が無ければ_PermissionDenied()
     {
         await using var fake = await FakeTalos.Start((_, _, _) => Task.FromResult(7));
         using var c = Plain(fake.Port);
-        var e = Assert.Throws<TalosApiException>(() => c.Reboot(default).GetAwaiter().GetResult());
-        await Assert.That(e.Code).IsEqualTo(TalosApiException.PermissionDenied);
-        await Assert.That(e.Message).Contains("not authorized");
-        await Assert.That(TalosFailure.Of(e).Reason).IsEqualTo("permission denied");
+        var e = await Assert.ThrowsAsync<TalosApiException>(() => c.Reboot(TestContext.CancellationToken));
+        Assert.AreEqual(TalosApiException.PermissionDenied, e.Code);
+        Assert.Contains("not authorized", e.Message);
+        Assert.AreEqual("permission denied", TalosFailure.Of(e).Reason);
         // 電源の操作は force も mode も付けない(止める準備をする)
-        await Assert.That(fake.Calls.Single().Request).IsEmpty();
+        Assert.IsEmpty(fake.Calls.Single().Request);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 届かなければ_unreachable()
     {
         var port = FreePort();
         using var c = Plain(port);
-        var e = Assert.Throws<HttpRequestException>(() => c.Hostname(default).GetAwaiter().GetResult());
-        await Assert.That(TalosFailure.Of(e).Reason).IsEqualTo("unreachable");
+        var e = await Assert.ThrowsAsync<HttpRequestException>(() => c.Hostname(TestContext.CancellationToken));
+        Assert.AreEqual("unreachable", TalosFailure.Of(e).Reason);
     }
 
     static int FreePort()
@@ -362,7 +362,7 @@ public class TalosApiTests
         }
     }
 
-    [Test]
+    [TestMethod]
     public async Task mTLS_の上で_HTTP2_の_gRPC_を話す()
     {
         // Linux では OpenSSL、Windows では SslStream。相手は Kestrel(ALPN で h2、クライアント証明書を CA で確かめる)
@@ -375,12 +375,12 @@ public class TalosApiTests
         using var cred = pki.Credentials();
         var tls = TalosTls.Create(cred);
         using var c = new TalosClient(Opts, (h, _, ct) => tls.ConnectAsync(h, fake.Port, ct), tls);
-        await Assert.That(await c.Hostname(default)).IsEqualTo("z440");
+        Assert.AreEqual("z440", await c.Hostname(default));
         // 2 回目も同じ接続で(HTTP/2 の多重化)
-        await Assert.That(await c.Hostname(default)).IsEqualTo("z440");
+        Assert.AreEqual("z440", await c.Hostname(default));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 知らない_CA_の相手にはつながない()
     {
         using var pki = new Pki();
@@ -389,11 +389,11 @@ public class TalosApiTests
         using var cred = pki.Credentials();
         var tls = TalosTls.Create(cred);
         using var c = new TalosClient(Opts, (h, _, ct) => tls.ConnectAsync(h, fake.Port, ct), tls);
-        var e = Assert.Throws<HttpRequestException>(() => c.Hostname(default).GetAwaiter().GetResult());
-        await Assert.That(TalosFailure.Of(e).Reason).IsEqualTo("tls failed");
+        var e = await Assert.ThrowsAsync<HttpRequestException>(() => c.Hostname(TestContext.CancellationToken));
+        Assert.AreEqual("tls failed", TalosFailure.Of(e).Reason);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 証明書のアドレスが違う相手にはつながない()
     {
         // 正しい CA が出した証明書でも、SAN が 10.0.0.9 なら 127.0.0.1 の相手としては受けない
@@ -402,21 +402,21 @@ public class TalosApiTests
         using var cred = pki.Credentials();
         var tls = TalosTls.Create(cred);
         using var c = new TalosClient(Opts, (h, _, ct) => tls.ConnectAsync(h, fake.Port, ct), tls);
-        var e = Assert.Throws<HttpRequestException>(() => c.Hostname(default).GetAwaiter().GetResult());
-        await Assert.That(TalosFailure.Of(e).Reason).IsEqualTo("tls failed");
+        var e = await Assert.ThrowsAsync<HttpRequestException>(() => c.Hostname(TestContext.CancellationToken));
+        Assert.AreEqual("tls failed", TalosFailure.Of(e).Reason);
     }
 
-    [Test]
-    [RunOn(OS.Windows)]
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task Windows_では_Ed25519_の鍵は扱えないと返す()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var pki = new Pki();
         // 中身は試さない(名前で弾く)
         using var cred = new TalosCredentials(pki.Ca.ExportCertificatePem(), pki.Client.ExportCertificatePem(),
             PemEncoding.WriteString("ED25519 PRIVATE KEY", new byte[48]));
         var e = Assert.Throws<TalosException>(() => TalosTls.Create(cred));
-        await Assert.That(e.Reason).IsEqualTo("key not supported");
+        Assert.AreEqual("key not supported", e.Reason);
     }
 
     /// <summary>openssl のコマンドで Ed25519 の CA・サーバー・クライアントを作る。無ければ null</summary>
@@ -454,15 +454,14 @@ public class TalosApiTests
     /// <summary>Talos の talosconfig と同じく、鍵の PEM の名前を ED25519 PRIVATE KEY にする(中身は PKCS#8)</summary>
     static string GoKey(string pem) => pem.Replace("BEGIN PRIVATE KEY", "BEGIN ED25519 PRIVATE KEY").Replace("END PRIVATE KEY", "END ED25519 PRIVATE KEY");
 
-    [Test]
-    [RunOn(OS.Linux)]
+    [TestMethod]
+    [OSCondition(OperatingSystems.Linux)]
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
     public async Task Linux_では_Ed25519_の鍵で_mTLS_できる()
     {
-        if (!OperatingSystem.IsLinux()) return;
         if (OpenSslPki() is not { } dir)
         {
-            Skip.Test("openssl のコマンドが無い");
+            Assert.Inconclusive("openssl のコマンドが無い");
             return;
         }
         string R(string f) => File.ReadAllText(Path.Combine(dir, f));
@@ -474,43 +473,44 @@ public class TalosApiTests
         using var l = new TcpListener(IPAddress.Loopback, 0);
         l.Start();
         var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        var ct = TestContext.CancellationToken;
         var accept = Task.Run(async () =>
         {
-            var s = await l.AcceptSocketAsync();
-            await using var tls = await server.HandshakeAsync(new NetworkStream(s, ownsSocket: true), "", default);
+            var s = await l.AcceptSocketAsync(ct);
+            await using var tls = await server.HandshakeAsync(new NetworkStream(s, ownsSocket: true), "", ct);
             // 届いたものを返す(読みと書きを同時に動かして、_gate と _send を試す)
             var buf = new byte[64 * 1024];
             int n;
-            while ((n = await tls.ReadAsync(buf)) > 0)
-                await tls.WriteAsync(buf.AsMemory(0, n));
-        });
-        await using (var stream = await client.ConnectAsync("127.0.0.1", port, default))
+            while ((n = await tls.ReadAsync(buf, ct)) > 0)
+                await tls.WriteAsync(buf.AsMemory(0, n), ct);
+        }, ct);
+        await using (var stream = await client.ConnectAsync("127.0.0.1", port, ct))
         {
             var payload = RandomNumberGenerator.GetBytes(200_000);
             var reading = Task.Run(async () =>
             {
                 var got = new byte[payload.Length];
-                await stream.ReadExactlyAsync(got);
+                await stream.ReadExactlyAsync(got, ct);
                 return got;
             });
-            await stream.WriteAsync(payload);
-            await Assert.That(await reading.WaitAsync(TimeSpan.FromSeconds(10))).IsEquivalentTo(payload);
+            await stream.WriteAsync(payload, ct);
+            Assert.AreSequenceEqual(payload, await reading.WaitAsync(TimeSpan.FromSeconds(10), ct));
         }
-        await accept.WaitAsync(TimeSpan.FromSeconds(10));
+        await accept.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
         // 名前(アドレス)が違えば握手で落ちる
         var wrongAccept = Task.Run(async () =>
         {
-            var s = await l.AcceptSocketAsync();
-            try { await using var _ = await server.HandshakeAsync(new NetworkStream(s, ownsSocket: true), "", default); }
+            var s = await l.AcceptSocketAsync(ct);
+            try { await using var _ = await server.HandshakeAsync(new NetworkStream(s, ownsSocket: true), "", ct); }
             catch (IOException) { }
-        });
-        var e = Assert.Throws<TalosTlsException>(() => client.ConnectAsync("localhost", port, default).GetAwaiter().GetResult());
-        await Assert.That(e.Message).Contains("相手の証明書");
-        await wrongAccept.WaitAsync(TimeSpan.FromSeconds(10));
+        }, ct);
+        var e = await Assert.ThrowsAsync<TalosTlsException>(async () => await client.ConnectAsync("localhost", port, ct));
+        Assert.Contains("相手の証明書", e.Message);
+        await wrongAccept.WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
-    [Test]
+    [TestMethod]
     public async Task talosconfig_から鍵を読む()
     {
         using var pki = new Pki();
@@ -518,44 +518,44 @@ public class TalosApiTests
         var yaml = $"context: z\ncontexts:\n    other:\n        ca: {B64("x")}\n    z:\n        endpoints:\n            - 10.0.0.2\n" +
             $"        ca: {B64(pki.Ca.ExportCertificatePem())}\n        crt: {B64(pki.Client.ExportCertificatePem())}\n        key: {B64(pki.ClientKey.ExportECPrivateKeyPem())}\n";
         using var cred = TalosSecret.Credentials(Encoding.UTF8.GetBytes(yaml));
-        await Assert.That(cred.Ca).Contains("BEGIN CERTIFICATE");
-        await Assert.That(cred.KeyLabel).IsEqualTo("EC PRIVATE KEY");
+        Assert.Contains("BEGIN CERTIFICATE", cred.Ca);
+        Assert.AreEqual("EC PRIVATE KEY", cred.KeyLabel);
         var key = cred.Key;
         cred.Dispose();
-        await Assert.That(key.All(b => b == 0)).IsTrue();
+        Assert.IsTrue(key.All(b => b == 0));
         var e = Assert.Throws<TalosException>(() => TalosSecret.Credentials("context: z\ncontexts:\n    z:\n        ca: eA==\n"u8));
-        await Assert.That(e.Reason).IsEqualTo("talosconfig unreadable");
-        await Assert.That(e.Detail).IsEqualTo("crt・key が読めない");
+        Assert.AreEqual("talosconfig unreadable", e.Reason);
+        Assert.AreEqual("crt・key が読めない", e.Detail);
         // 使う context に無い項目を、次の context から拾わない(CRLF でも同じ)
         var split = Encoding.UTF8.GetBytes($"context: z\r\ncontexts:\r\n    z:\r\n        ca: {B64("x")}\r\n    y:\r\n        crt: {B64("y")}\r\n        key: {B64("k")}\r\n");
         var e2 = Assert.Throws<TalosException>(() => TalosSecret.Credentials(split));
-        await Assert.That(e2.Detail).IsEqualTo("crt・key が読めない");
+        Assert.AreEqual("crt・key が読めない", e2.Detail);
     }
 
 
-    [Test]
+    [TestMethod]
     public async Task 壊れた番号と大きすぎる値は失敗にする()
     {
         // key が 2^32 を超える(切り詰めると番号 1 に化ける)
         byte[] big = [0x8a, 0x80, 0x80, 0x80, 0x10, 0x00];
-        await Assert.That(() => TalosProto.Hostname(big)).Throws<TalosApiException>();
+        Assert.Throws<TalosApiException>(() => TalosProto.Hostname(big));
         // MemoryResponse{ messages: [ Memory{ meminfo: { memtotal: 2^63 } } ] }。kB を B にするとあふれる
         var mem = new ProtoWriter().Message(1, m => m.Message(2, mi => mi.Varint(1, 1UL << 63))).ToArray();
-        await Assert.That(() => TalosProto.Memory(mem)).Throws<TalosApiException>();
+        Assert.Throws<TalosApiException>(() => TalosProto.Memory(mem));
     }
 
-    [Test]
-    [Arguments("10.0.0.2", true)]
-    [Arguments("fd00::2", true)]
-    [Arguments("10.1", false)]
-    [Arguments("1", false)]
-    [Arguments("z440.local", false)]
+    [TestMethod]
+    [DataRow("10.0.0.2", true)]
+    [DataRow("fd00::2", true)]
+    [DataRow("10.1", false)]
+    [DataRow("1", false)]
+    [DataRow("z440.local", false)]
     public async Task アドレスか名前かを分ける(string host, bool address) =>
-        await Assert.That(TalosTls.IsAddress(host)).IsEqualTo(address);
-    [Test]
+        Assert.AreEqual(address, TalosTls.IsAddress(host));
+    [TestMethod]
     public async Task 開けない_talosconfig_は理由を返す()
     {
         var e = Assert.Throws<TalosException>(() => TalosSecret.Open(new TalosOptions(Path.Combine(Path.GetTempPath(), "mado-none", "talosconfig"), "n", ["n"])));
-        await Assert.That(e.Reason).IsEqualTo("talosconfig unreadable");
+        Assert.AreEqual("talosconfig unreadable", e.Reason);
     }
 }

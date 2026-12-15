@@ -9,8 +9,11 @@ namespace Mado.E2E;
 /// 同じ wslc network にいて、run.sh が書いた CA を Chromium(NSS)に信頼させてあること(tools/wt-e2e/e2e.sh)。
 /// 動かし方は docs/rdp-client.md の「試験」。MADO_E2E=wt のときだけ動く
 /// </summary>
+[TestClass]
 public class WebTransportTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     const string Origin = "https://mado.test";
 
     static string RelayToken(string target = "xrdp") => E2E.Sign(new()
@@ -151,7 +154,7 @@ public class WebTransportTests
         return (browser, page);
     }
 
-    [Test]
+    [TestMethod]
     public async Task WebTransport()
     {
         E2E.Require("wt");
@@ -242,7 +245,7 @@ public class WebTransportTests
     /// ブラウザ → mado(/ws・/wt)→ エージェント → 127.0.0.1(socat)→ xrdp で RDCleanPath の応答が返り、
     /// エージェントのいない先(offline)は分かる言葉で断られる
     /// </summary>
-    [Test]
+    [TestMethod]
     public async Task Agent()
     {
         E2E.Require("wt");
@@ -268,7 +271,7 @@ public class WebTransportTests
         {
             ws = await Client("xrdp-agent", "https://mado.test:4443/wt");
             if (!ws.Contains("エージェントが mado につながっていない")) break;
-            await Task.Delay(2000);
+            await Task.Delay(2000, TestContext.CancellationToken);
         }
         checks.Check(ws.Contains("\"kind\":\"WebSocket\"") && !ws.Contains("\"certs\":0"), $"/ws でエージェントの先の RDP まで通る  {ws}");
         var wt = await Client("xrdp-agent", $"{Origin}/wt");
@@ -333,7 +336,7 @@ public class WebTransportTests
     /// mado につながっていること。DataChannel が開いてエージェントの先の RDP まで通ることと、開かなければ mado の中継に移ること、
     /// エージェントのいない先は WebRTC も中継も分かる言葉で断られることを見る
     /// </summary>
-    [Test]
+    [TestMethod]
     public async Task AgentRtc()
     {
         E2E.Require("wt");
@@ -348,7 +351,7 @@ public class WebTransportTests
         var p2p = await Client("xrdp-agent");
         for (var i = 0; i < 30 && p2p.TryGetProperty("error", out var err) && err.GetString()!.Contains("エージェントが mado につながっていない"); i++)
         {
-            await Task.Delay(2000);
+            await Task.Delay(2000, TestContext.CancellationToken);
             p2p = await Client("xrdp-agent");
         }
         checks.Check(p2p.TryGetProperty("kind", out var k) && k.GetString() == "WebRTC"
