@@ -9,8 +9,10 @@ namespace Mado.E2E;
 static class E2E
 {
     /// <summary>MADO_E2E が name でなければ試験を飛ばす(コンテナの外で dotnet run しても落ちないように)</summary>
-    public static void Require(string name) =>
-        Skip.Unless(Environment.GetEnvironmentVariable("MADO_E2E") == name, $"MADO_E2E={name} のときだけ動かす");
+    public static void Require(string name)
+    {
+        if (Environment.GetEnvironmentVariable("MADO_E2E") != name) Assert.Inconclusive($"MADO_E2E={name} のときだけ動かす");
+    }
 
     // run.sh の session.key(0x01 が 32 バイト)。形は server/Signer.cs と同じ: base64url(JSON).base64url(HMAC-SHA256)
     static readonly byte[] Key = Enumerable.Repeat((byte)1, 32).ToArray();

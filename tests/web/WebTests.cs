@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Playwright;
 
+// 試験はファイルごとに別のページで動く。同時に開くページは WebSuite.Slots で絞る
+[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
+
 namespace Mado.Web.Tests;
 
 /// <summary>web/ の試験 1 つ。File は書き出した web/ からの道(rdp/gfx.test.js)、Index は web/testing.ts の collect() の順</summary>
@@ -12,21 +15,20 @@ public sealed record WebCase(string File, int Index, string Name)
 
 /// <summary>
 /// web/**/*.test.ts をブラウザで動かす。ファイルごとにページを開いて試験を全部動かし(web/testing.ts の run())、
-/// その結果を試験 1 つずつの TUnit の結果にする。試験の名前は、見つけるとき(discovery)に同じようにページを開いて collect() で取る
+/// その結果を試験 1 つずつの MSTest の結果にする。試験の名前は、見つけるとき(discovery)に同じようにページを開いて collect() で取る
 /// </summary>
+[TestClass]
 public class WebTests
 {
-    public static IEnumerable<Func<WebCase>> Cases()
-    {
-        foreach (var c in WebSuite.Collect().GetAwaiter().GetResult())
-            yield return () => c;
-    }
+    // 引数は文字列と数にする(見つけるときに 1 つずつの試験に分けられるように)
+    public static IEnumerable<TestDataRow<(string File, int Index, string Name)>> Cases() =>
+        WebSuite.Collect().GetAwaiter().GetResult().Select(c => new TestDataRow<(string, int, string)>((c.File, c.Index, c.Name)) { DisplayName = c.ToString() });
 
-    [Test]
-    [MethodDataSource(nameof(Cases))]
-    public async Task Run(WebCase c)
+    [TestMethod]
+    [DynamicData(nameof(Cases))]
+    public async Task Run(string file, int index, string name)
     {
-        var r = await WebSuite.Result(c);
+        var r = await WebSuite.Result(new WebCase(file, index, name));
         if (r.Error is { } error) Assert.Fail(error);
     }
 }

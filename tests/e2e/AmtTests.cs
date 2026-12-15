@@ -10,7 +10,8 @@ namespace Mado.E2E;
 /// Ui は画面を headless の Chromium で操作し、画面を out/ に PNG で残す。
 /// 動かし方は docs/amt.md の「試験」。MADO_E2E=amt のときだけ動く
 /// </summary>
-[NotInParallel("amt")]
+[TestClass]
+[DoNotParallelize]
 public class AmtTests
 {
     const string Origin = "http://mado.test:8080";
@@ -46,7 +47,7 @@ public class AmtTests
         }
     }
 
-    [After(Class)]
+    [ClassCleanup]
     public static async Task Teardown()
     {
         if (fake is not null) await fake.DisposeAsync();
@@ -64,7 +65,7 @@ public class AmtTests
         return r;
     }
 
-    [Test]
+    [TestMethod]
     public async Task Api()
     {
         E2E.Require("amt");
@@ -403,7 +404,7 @@ public class AmtTests
         Console.WriteLine("保存が使えないブラウザ: チェックは出ず、AMT は開ける");
     }
 
-    [Test]
+    [TestMethod]
     [DependsOn(nameof(Api))]
     public async Task Ui()
     {

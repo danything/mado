@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Mado.Tests;
 
+[TestClass]
 public class WebAssetsTests
 {
     static readonly byte[] Script = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("export const a = 1;\n", 200)));
@@ -33,87 +34,87 @@ public class WebAssetsTests
         return (found, ctx.Response, body.ToArray());
     }
 
-    [Test]
+    [TestMethod]
     public async Task 無いものは返さない()
     {
-        await Assert.That((await Get("/nope.js")).Found).IsFalse();
+        Assert.IsFalse((await Get("/nope.js")).Found);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 根は_index_html_で毎回確かめさせる()
     {
         var (found, res, body) = await Get("/");
-        await Assert.That(found).IsTrue();
-        await Assert.That(res.ContentType).IsEqualTo("text/html; charset=utf-8");
-        await Assert.That(res.Headers.CacheControl.ToString()).IsEqualTo("no-cache");
-        await Assert.That(Encoding.UTF8.GetString(body)).IsEqualTo("<!doctype html><title>mado</title>");
+        Assert.IsTrue(found);
+        Assert.AreEqual("text/html; charset=utf-8", res.ContentType);
+        Assert.AreEqual("no-cache", res.Headers.CacheControl.ToString());
+        Assert.AreEqual("<!doctype html><title>mado</title>", Encoding.UTF8.GetString(body));
     }
 
-    [Test]
+    [TestMethod]
     public async Task ETag_が同じなら_304_で本文を送らない()
     {
         var first = await Get("/rdp/client.js");
         var etag = first.Response.Headers.ETag.ToString();
-        await Assert.That(etag).StartsWith("\"");
+        Assert.StartsWith("\"", etag);
         var again = await Get("/rdp/client.js", ifNoneMatch: $"\"other\", W/{etag}");
-        await Assert.That(again.Response.StatusCode).IsEqualTo(304);
-        await Assert.That(again.Body.Length).IsEqualTo(0);
+        Assert.AreEqual(304, again.Response.StatusCode);
+        Assert.IsEmpty(again.Body);
         var changed = await Get("/rdp/client.js", ifNoneMatch: "\"other\"");
-        await Assert.That(changed.Response.StatusCode).IsEqualTo(200);
-        await Assert.That(changed.Body).IsEquivalentTo(Script);
+        Assert.AreEqual(200, changed.Response.StatusCode);
+        Assert.AreSequenceEqual(Script, changed.Body);
     }
 
-    [Test]
+    [TestMethod]
     public async Task Brotli_を受けるなら縮めたものを返し_ETag_を分ける()
     {
         var plain = await Get("/rdp/client.js");
         var br = await Get("/rdp/client.js", "gzip, deflate, br");
-        await Assert.That(br.Response.Headers.ContentEncoding.ToString()).IsEqualTo("br");
-        await Assert.That(br.Response.Headers.Vary.ToString()).IsEqualTo("Accept-Encoding");
-        await Assert.That(br.Body.Length).IsLessThan(Script.Length);
-        await Assert.That(new BrotliStream(new MemoryStream(br.Body), CompressionMode.Decompress).ReadAllBytes()).IsEquivalentTo(Script);
-        await Assert.That(br.Response.Headers.ETag.ToString()).IsNotEqualTo(plain.Response.Headers.ETag.ToString());
+        Assert.AreEqual("br", br.Response.Headers.ContentEncoding.ToString());
+        Assert.AreEqual("Accept-Encoding", br.Response.Headers.Vary.ToString());
+        Assert.IsLessThan(Script.Length, br.Body.Length);
+        Assert.AreSequenceEqual(Script, new BrotliStream(new MemoryStream(br.Body), CompressionMode.Decompress).ReadAllBytes());
+        Assert.AreNotEqual(plain.Response.Headers.ETag.ToString(), br.Response.Headers.ETag.ToString());
         // 縮めたものの ETag で、縮めていないものは 304 にしない
         var other = await Get("/rdp/client.js", ifNoneMatch: br.Response.Headers.ETag.ToString());
-        await Assert.That(other.Response.StatusCode).IsEqualTo(200);
+        Assert.AreEqual(200, other.Response.StatusCode);
     }
 
-    [Test]
+    [TestMethod]
     public async Task br_が_q0_なら_gzip()
     {
         var gz = await Get("/rdp/client.js", "br;q=0, gzip");
-        await Assert.That(gz.Response.Headers.ContentEncoding.ToString()).IsEqualTo("gzip");
-        await Assert.That(new GZipStream(new MemoryStream(gz.Body), CompressionMode.Decompress).ReadAllBytes()).IsEquivalentTo(Script);
+        Assert.AreEqual("gzip", gz.Response.Headers.ContentEncoding.ToString());
+        Assert.AreSequenceEqual(Script, new GZipStream(new MemoryStream(gz.Body), CompressionMode.Decompress).ReadAllBytes());
     }
 
-    [Test]
+    [TestMethod]
     public async Task exe_に画面が入っている()
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var files = WebAssets.Files;
         Console.WriteLine($"{files.Count} 個、{files.Values.Sum(f => f.Body.Length) / 1024} KB(Brotli {files.Values.Sum(f => (f.Brotli ?? f.Body).Length) / 1024} KB)を {sw.ElapsedMilliseconds} ms で読んだ");
         foreach (var path in new[] { "/index.html", "/style.css", "/app.js", "/rdp/rfxpool.js", "/rdp/rfx.worker.js", "/vendor/xterm.mjs", "/vendor/addon-fit.mjs", "/vendor/xterm.css", "/vendor/blades.min.css" })
-            await Assert.That(files.ContainsKey(path)).IsTrue().Because(path);
+            Assert.IsTrue(files.ContainsKey(path), path);
         // 試験は入れない
         // 書き出したモジュールは index.html で先に読ませる(Worker のものは入れない)
         var index = Encoding.UTF8.GetString(files["/index.html"].Body);
-        await Assert.That(index).Contains("<link rel=\"modulepreload\" href=\"./rdp/rfxpool.js\" />");
-        await Assert.That(index).DoesNotContain("rfx.worker.js");
-        await Assert.That(index).DoesNotContain("<!-- modulepreload -->");
-        await Assert.That(files.Keys.Any(k => k.Contains(".test.") || k.Contains(".fixture."))).IsFalse();
+        Assert.Contains("<link rel=\"modulepreload\" href=\"./rdp/rfxpool.js\" />", index);
+        Assert.DoesNotContain("rfx.worker.js", index);
+        Assert.DoesNotContain("<!-- modulepreload -->", index);
+        Assert.DoesNotContain(k => k.Contains(".test.") || k.Contains(".fixture."), files.Keys);
         // 文字のものはビルドで縮めたものも入っている
         var app = files["/app.js"];
-        await Assert.That(app.Brotli).IsNotNull();
-        await Assert.That(new BrotliStream(new MemoryStream(app.Brotli!), CompressionMode.Decompress).ReadAllBytes()).IsEquivalentTo(app.Body);
-        await Assert.That(new GZipStream(new MemoryStream(app.Gzip!), CompressionMode.Decompress).ReadAllBytes()).IsEquivalentTo(app.Body);
+        Assert.IsNotNull(app.Brotli);
+        Assert.AreSequenceEqual(app.Body, new BrotliStream(new MemoryStream(app.Brotli!), CompressionMode.Decompress).ReadAllBytes());
+        Assert.AreSequenceEqual(app.Body, new GZipStream(new MemoryStream(app.Gzip!), CompressionMode.Decompress).ReadAllBytes());
     }
 
-    [Test]
+    [TestMethod]
     public async Task 縮めたものが無ければそのまま返す()
     {
         var bin = await Get("/x.bin", "br, gzip");
-        await Assert.That(bin.Response.Headers.ContentEncoding.ToString()).IsEqualTo("");
-        await Assert.That(bin.Body.Length).IsEqualTo(4096);
+        Assert.AreEqual("", bin.Response.Headers.ContentEncoding.ToString());
+        Assert.HasCount(4096, bin.Body);
     }
 }
 

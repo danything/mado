@@ -3,6 +3,7 @@ using System.Text;
 
 namespace Mado.Tests;
 
+[TestClass]
 public class UpdaterTests
 {
     static (string Pub, Func<string, string> Sign) NewKey()
@@ -12,47 +13,47 @@ public class UpdaterTests
             m => Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(m), HashAlgorithmName.SHA256)));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 署名を確かめる()
     {
         var (pub, sign) = NewKey();
         var m = Updater.Message("v1.2.3", new string('a', 64));
-        await Assert.That(Updater.Verify(m, sign(m), pub)).IsTrue();
+        Assert.IsTrue(Updater.Verify(m, sign(m), pub));
     }
 
-    [Test]
+    [TestMethod]
     public async Task タグや中身が違えば通さない()
     {
         var (pub, sign) = NewKey();
         var sig = sign(Updater.Message("v0.4.0", new string('a', 64)));
-        await Assert.That(Updater.Verify(Updater.Message("v9.9.9", new string('a', 64)), sig, pub)).IsFalse();
-        await Assert.That(Updater.Verify(Updater.Message("v0.4.0", new string('b', 64)), sig, pub)).IsFalse();
+        Assert.IsFalse(Updater.Verify(Updater.Message("v9.9.9", new string('a', 64)), sig, pub));
+        Assert.IsFalse(Updater.Verify(Updater.Message("v0.4.0", new string('b', 64)), sig, pub));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 別の鍵や壊れた署名は通さない()
     {
         var (_, sign) = NewKey();
         var m = Updater.Message("v1.0.0", new string('0', 64));
-        await Assert.That(Updater.Verify(m, sign(m))).IsFalse();
-        await Assert.That(Updater.Verify(m, "not base64!")).IsFalse();
+        Assert.IsFalse(Updater.Verify(m, sign(m)));
+        Assert.IsFalse(Updater.Verify(m, "not base64!"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 埋め込んだ公開鍵は_P256_として読める()
     {
         using var key = ECDsa.Create();
         key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(Updater.PublicKey), out _);
-        await Assert.That(key.KeySize).IsEqualTo(256);
+        Assert.AreEqual(256, key.KeySize);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 版の比較()
     {
-        await Assert.That(Updater.Compare("v0.5.0", "v0.4.9")).IsGreaterThan(0);
-        await Assert.That(Updater.Compare("v0.10.0", "v0.9.0")).IsGreaterThan(0);
-        await Assert.That(Updater.Compare("0.4.0", "v0.4.0")).IsEqualTo(0);
-        await Assert.That(Updater.Compare("v0.4.0", "v1.0.0")).IsLessThan(0);
+        Assert.IsGreaterThan(0, Updater.Compare("v0.5.0", "v0.4.9"));
+        Assert.IsGreaterThan(0, Updater.Compare("v0.10.0", "v0.9.0"));
+        Assert.AreEqual(0, Updater.Compare("0.4.0", "v0.4.0"));
+        Assert.IsLessThan(0, Updater.Compare("v0.4.0", "v1.0.0"));
     }
 
     // --- 落として確かめて入れる(HttpMessageHandler を差し替え、msiexec の代わりに記録する) ---------------
@@ -86,61 +87,61 @@ public class UpdaterTests
         return (u, gh, launched, dir);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 新しい版を落として確かめて入れる()
     {
         var (u, _, launched, _) = Setup(goodSig: true);
-        await Assert.That((await u.Check()).Available).IsTrue();
-        await Assert.That(await u.Apply(() => true)).IsTrue();
-        await Assert.That(launched.Count).IsEqualTo(1);
-        await Assert.That(File.ReadAllText(launched[0])).IsEqualTo("MSI");
+        Assert.IsTrue((await u.Check()).Available);
+        Assert.IsTrue(await u.Apply(() => true));
+        Assert.HasCount(1, launched);
+        Assert.AreEqual("MSI", File.ReadAllText(launched[0]));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 署名が合わなければ入れずに消し_その版は取り直さない()
     {
         var (u, _, launched, dir) = Setup(goodSig: false);
         await u.Check();
-        await Assert.That(await u.Apply(() => true)).IsFalse();
-        await Assert.That(launched.Count).IsEqualTo(0);
-        await Assert.That(Directory.GetFiles(Path.Combine(dir, "updates")).Length).IsEqualTo(0);
-        await Assert.That((await u.Check()).Available).IsFalse();
+        Assert.IsFalse(await u.Apply(() => true));
+        Assert.IsEmpty(launched);
+        Assert.IsEmpty(Directory.GetFiles(Path.Combine(dir, "updates")));
+        Assert.IsFalse((await u.Check()).Available);
     }
 
-    [Test]
+    [TestMethod]
     public async Task つないでいる人がいれば入れず_次は落とし直さない()
     {
         var (u, gh, launched, _) = Setup(goodSig: true);
         await u.Check();
         var calls = 0;
         // 1 回目: 落としたあと(2 回目の問い合わせで)つないでいる人がいる
-        await Assert.That(await u.Apply(() => ++calls < 2)).IsFalse();
-        await Assert.That(launched.Count).IsEqualTo(0);
+        Assert.IsFalse(await u.Apply(() => ++calls < 2));
+        Assert.IsEmpty(launched);
         // 2 回目: 誰もいない。前に落として確かめたものを使う
-        await Assert.That(await u.Apply(() => true)).IsTrue();
-        await Assert.That(gh.MsiDownloads).IsEqualTo(1);
-        await Assert.That(launched.Count).IsEqualTo(1);
+        Assert.IsTrue(await u.Apply(() => true));
+        Assert.AreEqual(1, gh.MsiDownloads);
+        Assert.HasCount(1, launched);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 今より古いか同じ版は入れない()
     {
         var (pub, sign) = NewKey();
         var gh = new FakeGitHub("v0.5.0", "MSI"u8.ToArray(), () => "");
         var tmp = Directory.CreateTempSubdirectory("mado-update-").FullName;
         var u = new Updater("x/y", "v0.5.0", tmp, Path.Combine(tmp, "logs"), new HttpClient(gh), _ => { }, (_, _) => throw new InvalidOperationException(), pub);
-        await Assert.That((await u.Check()).Available).IsFalse();
-        await Assert.That(await u.Apply(() => true)).IsFalse();
+        Assert.IsFalse((await u.Check()).Available);
+        Assert.IsFalse(await u.Apply(() => true));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 入れ損ねても同じ版は_1_時間は起動し直さない()
     {
         var (u, _, launched, _) = Setup(goodSig: true);
         await u.Check();
-        await Assert.That(await u.Apply(() => true)).IsTrue();
+        Assert.IsTrue(await u.Apply(() => true));
         // msiexec が失敗してまだ古い版のまま(Available のまま)でも、すぐには入れ直さない
-        await Assert.That(await u.Apply(() => true)).IsFalse();
-        await Assert.That(launched.Count).IsEqualTo(1);
+        Assert.IsFalse(await u.Apply(() => true));
+        Assert.HasCount(1, launched);
     }
 }

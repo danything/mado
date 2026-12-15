@@ -9,6 +9,7 @@ namespace Mado.E2E;
 /// 同じ wslc network にいて、run.sh が書いた CA を Chromium(NSS)に信頼させてあること(tools/wt-e2e/e2e.sh)。
 /// 動かし方は docs/rdp-client.md の「試験」。MADO_E2E=wt のときだけ動く
 /// </summary>
+[TestClass]
 public class WebTransportTests
 {
     const string Origin = "https://mado.test";
@@ -151,7 +152,7 @@ public class WebTransportTests
         return (browser, page);
     }
 
-    [Test]
+    [TestMethod]
     public async Task WebTransport()
     {
         E2E.Require("wt");
@@ -242,7 +243,7 @@ public class WebTransportTests
     /// ブラウザ → mado(/ws・/wt)→ エージェント → 127.0.0.1(socat)→ xrdp で RDCleanPath の応答が返り、
     /// エージェントのいない先(offline)は分かる言葉で断られる
     /// </summary>
-    [Test]
+    [TestMethod]
     public async Task Agent()
     {
         E2E.Require("wt");
@@ -333,7 +334,7 @@ public class WebTransportTests
     /// mado につながっていること。DataChannel が開いてエージェントの先の RDP まで通ることと、開かなければ mado の中継に移ること、
     /// エージェントのいない先は WebRTC も中継も分かる言葉で断られることを見る
     /// </summary>
-    [Test]
+    [TestMethod]
     public async Task AgentRtc()
     {
         E2E.Require("wt");

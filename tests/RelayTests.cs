@@ -11,8 +11,11 @@ namespace Mado.Tests;
 /// 中継をバイトの流れ(WebTransport の stream と同じ形)で動かす。RDCleanPath の要求を細かく分けて送り、
 /// 手元の偽の RDP サーバー(X.224 の接続確認と TLS)とのあいだで、行きと帰りのバイトが通ることを見る
 /// </summary>
+[TestClass]
 public class RelayTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     /// <summary>試験用の口。送られたものは Sent に溜まる。Feed で届いたことにする</summary>
     internal sealed class FakeChannel : IRelayChannel
     {
@@ -123,7 +126,7 @@ public class RelayTests
     }
 
     /// <summary>要求を 1 バイトずつ送る。後ろに RDP のバイトを続けて付けても、TLS の後に流れる</summary>
-    [Test]
+    [TestMethod]
     public async Task 分かれて届いた要求でも中継して両方向に流す()
     {
         var (l, target) = Listen();
@@ -135,26 +138,26 @@ public class RelayTests
 
         foreach (var b in Request("tok", X224Request)) ch.Feed([b]);
         var resp = await ch.TakePdu();
-        await Assert.That(seen).IsEqualTo("tok");
+        Assert.AreEqual("tok", seen);
         // 応答: [6] x224 と [7] 証明書の連なり
         var fields = Der.ReadAll(resp.Value);
         var x224 = fields.First(f => f.Tag == Der.Context(6));
-        await Assert.That(Der.ReadOctets(Der.Read(x224.Value)!.Value).SequenceEqual(Confirm(0x02))).IsTrue();
-        await Assert.That(fields.Any(f => f.Tag == Der.Context(7))).IsTrue();
+        Assert.IsTrue(Der.ReadOctets(Der.Read(x224.Value)!.Value).SequenceEqual(Confirm(0x02)));
+        Assert.Contains(f => f.Tag == Der.Context(7), fields);
 
         ch.Feed("hello, "u8.ToArray());
         ch.Feed("rdp"u8.ToArray());
         var back = await ch.Take(10);
-        await Assert.That(System.Text.Encoding.ASCII.GetString(back)).IsEqualTo("HELLO, RDP");
+        Assert.AreEqual("HELLO, RDP", System.Text.Encoding.ASCII.GetString(back));
 
         ch.End();
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.Closed).IsTrue();
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsTrue(ch.Closed);
         l.Stop();
-        await rdp.WaitAsync(TimeSpan.FromSeconds(10));
+        await rdp.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 接続確認が失敗ならそのまま返して閉じる()
     {
         var (l, target) = Listen();
@@ -168,16 +171,16 @@ public class RelayTests
         var resp = await ch.TakePdu();
         var fields = Der.ReadAll(resp.Value);
         // [1] error と [6] x224
-        await Assert.That(fields.Any(f => f.Tag == Der.Context(1))).IsTrue();
+        Assert.Contains(f => f.Tag == Der.Context(1), fields);
         var x224 = fields.First(f => f.Tag == Der.Context(6));
-        await Assert.That(Der.ReadOctets(Der.Read(x224.Value)!.Value).SequenceEqual(Confirm(0x03))).IsTrue();
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.Closed).IsTrue();
+        Assert.IsTrue(Der.ReadOctets(Der.Read(x224.Value)!.Value).SequenceEqual(Confirm(0x03)));
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsTrue(ch.Closed);
         l.Stop();
-        await rdp.WaitAsync(TimeSpan.FromSeconds(10));
+        await rdp.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 要求が来なければ時間切れで_408_を返して閉じる()
     {
         var ch = new FakeChannel();
@@ -188,13 +191,13 @@ public class RelayTests
         var resp = await ch.TakePdu();
         var error = Der.ReadAll(resp.Value).First(f => f.Tag == Der.Context(1));
         var status = Der.ReadAll(Der.Read(error.Value)!.Value.Value).First(f => f.Tag == Der.Context(1));
-        await Assert.That(Der.ReadInteger(Der.Read(status.Value)!.Value)).IsEqualTo(408UL);
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.Closed).IsTrue();
-        await Assert.That(logs.Any(l => l.Contains("timeout"))).IsTrue();
+        Assert.AreEqual(408UL, Der.ReadInteger(Der.Read(status.Value)!.Value));
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsTrue(ch.Closed);
+        Assert.Contains(l => l.Contains("timeout"), logs);
     }
 
-    [Test]
+    [TestMethod]
     public async Task Serve_は数を戻して開け閉めをログに残す()
     {
         var ch = new FakeChannel();
@@ -202,14 +205,14 @@ public class RelayTests
         var count = 0;
         var relay = Relay.Serve("wt", "u", ch, _ => null, logs.Add, d => count += d, CancellationToken.None);
         ch.Feed(Request("bad", X224Request));
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(count).IsEqualTo(0);
-        await Assert.That(logs.First()).IsEqualTo("wt open: u");
-        await Assert.That(logs.Last()).IsEqualTo("wt close: u");
-        await Assert.That(logs.Any(l => l.StartsWith("u: relay failed: proxy_auth"))).IsTrue();
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual(0, count);
+        Assert.AreEqual("wt open: u", logs.First());
+        Assert.AreEqual("wt close: u", logs.Last());
+        Assert.Contains(l => l.StartsWith("u: relay failed: proxy_auth"), logs);
     }
 
-    [Test]
+    [TestMethod]
     public async Task トークンが通らなければ_401_で閉じる()
     {
         var ch = new FakeChannel();
@@ -219,8 +222,8 @@ public class RelayTests
         // [1] error ::= SEQUENCE { [0] error_code, [1] http_status_code }
         var error = Der.ReadAll(resp.Value).First(f => f.Tag == Der.Context(1));
         var status = Der.ReadAll(Der.Read(error.Value)!.Value.Value).First(f => f.Tag == Der.Context(1));
-        await Assert.That(Der.ReadInteger(Der.Read(status.Value)!.Value)).IsEqualTo(401UL);
-        await relay.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(ch.Closed).IsTrue();
+        Assert.AreEqual(401UL, Der.ReadInteger(Der.Read(status.Value)!.Value));
+        await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.IsTrue(ch.Closed);
     }
 }

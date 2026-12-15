@@ -43,7 +43,7 @@ mado はログインの確認と、ブラウザと RDP サーバーの間の中�
 | `Dockerfile`     | Linux のコンテナのイメージ(`ghcr.io/danything/mado`。下の「コンテナで動かす」)                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `tools/wt-e2e/`  | WebTransport とエージェントの試験。Linux のコンテナで mado・エージェント・xrdp を動かし、headless の Chromium でつなぐ(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                                  |
 | `tools/amt-e2e/` | AMT の試験。Linux のコンテナで mado と偽の AMT を動かし、電源と SOL を試す。Talos のダッシュボードと電源の操作は、試験の側が立てる偽の Talos API(gRPC、mTLS)を読む(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                      |
-| `tests/`         | 試験(TUnit)。`tests/` は server、`tests/web` は画面(Chromium)、`tests/e2e` は上の 2 つのコンテナの試験(Playwright for .NET)                                                                                                                                                                                                                                                                                                                                                                                 |
+| `tests/`         | 試験(MSTest)。`tests/` は server、`tests/web` は画面(Chromium)、`tests/e2e` は上の 2 つのコンテナの試験(Playwright for .NET)                                                                                                                                                                                                                                                                                                                                                                                 |
 
 RDP サーバーとの TLS は `SslStream`(SChannel)なので、RDP の自己署名証明書でもつながる(証明書はブラウザが確かめる)。TLS はブラウザ側も RDP 側も 1.2 以上だけを使う(WebTransport の QUIC は 1.3)。
 
@@ -167,7 +167,7 @@ Linux のコンテナで、TLS を受けるリバースプロキシ(Kubernetes �
 要るのは .NET だけ(bun も Node も使わない)。
 
 ```sh
-dotnet run --project tests/Mado.Tests.csproj   # テスト(TUnit)。server のビルドで画面も書き出す(型が合わなければ落ちる)
+dotnet run --project tests/Mado.Tests.csproj   # テスト(MSTest)。server のビルドで画面も書き出す(型が合わなければ落ちる)
 dotnet run --project tests/web/Mado.Web.Tests.csproj   # 画面の試験(web/**/*.test.ts)を Chromium で
 dotnet run --project server/Mado.csproj -- --config mado.dev.json   # "tls": "off" なら http で試せる
 dotnet run tray/make-icon.cs tray/mado.ico   # アイコンを作り直す
@@ -177,7 +177,7 @@ dotnet msbuild server/Mado.csproj -t:Lint     # oxlint と oxfmt --check。直�
 - 画面は server のビルドのときに TypeScript 7 の tsc で型を確かめ、ファイルごとの ES モジュールに書き出して exe に埋め込む(束ねない。`web/web.targets` の `CompileWeb`)。
   入口は `web/app.ts` と `web/rdp/rfx.worker.ts` で、そこから import をたどれるものだけが入る(`web/tsconfig.build.json`)。import は `./x.ts` と書き、tsc が `./x.js` に直す。
   xterm.js は `index.html` の import map で `vendor/` を指す。名前に内容のハッシュが入らないので、`server/WebAssets.cs` は ETag で毎回確かめさせ(`no-cache`)、ビルドで縮めた Brotli と gzip を返す
-- 画面の試験は `web/testing.ts`(`bun:test` と同じ形の小さな枠)で書き、`tests/web` が試験ごと書き出して Playwright の Chromium で開く。試験 1 つが TUnit の試験 1 つになる。
+- 画面の試験は `web/testing.ts`(`bun:test` と同じ形の小さな枠)で書き、`tests/web` が試験ごと書き出して Playwright の Chromium で開く。試験 1 つが MSTest の試験 1 つになる。
   初めて動かす前に Chromium を入れる: `pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install chromium`(Linux で足りないライブラリも入れるなら `install --with-deps chromium`)。
   入れずに試すなら `MADO_BROWSER_CHANNEL=msedge` で入っている Edge を使う
 - 書き方は oxfmt(Prettier と同じ形、80 桁。`.oxfmtrc.json`)、lint は oxlint(`.oxlintrc.json`)

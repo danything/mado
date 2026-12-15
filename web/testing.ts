@@ -1,5 +1,5 @@
 // 試験の小さな枠。bun:test と同じ形(describe・test・expect・beforeAll など)の、ここの試験が使う分だけ。
-// tests/web(TUnit と Playwright)が書き出した試験をブラウザで開き、collect() で試験の名前を、run() で結果を取る。
+// tests/web(MSTest と Playwright)が書き出した試験をブラウザで開き、collect() で試験の名前を、run() で結果を取る。
 // 1 つのファイルの試験は、登録した順に 1 つずつ動かす(ファイルの中の状態を持ち越す試験があるので)。
 // exe には入らない(web/tsconfig.build.json は app.ts と rfx.worker.ts からたどれるものだけ)。
 

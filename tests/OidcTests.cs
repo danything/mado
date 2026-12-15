@@ -7,7 +7,8 @@ namespace Mado.Tests;
 
 /// <summary>ID トークンの確かめ方。偽の IdP(HttpMessageHandler)が、ここで作った RSA の鍵で署名する。
 /// 鍵は試験ごとに作り、並べて走らせない(Windows の CNG で 1 つの鍵を並列に使うと落ちた)</summary>
-[NotInParallel]
+[TestClass]
+[DoNotParallelize]
 public class OidcTests
 {
     const string Issuer = "https://idp.example.test";
@@ -56,16 +57,16 @@ public class OidcTests
         return (new Oidc(new Config.OidcOptions(Issuer, ClientId, "secret", "admin"), "https://md/callback", new HttpClient(idp)), idp);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 正しいトークンは通る()
     {
         var (oidc, _) = New();
         var claims = await oidc.Verify(Token(), "n1");
-        await Assert.That(claims.Sub).IsEqualTo("u1");
-        await Assert.That(claims.Roles!.Contains("admin")).IsTrue();
+        Assert.AreEqual("u1", claims.Sub);
+        Assert.IsTrue(claims.Roles!.Contains("admin"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 署名方式が_none_なら通さない()
     {
         var (oidc, _) = New();
@@ -74,14 +75,14 @@ public class OidcTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify($"{head}.{body}.", "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 別の鍵で署名したものは通さない()
     {
         var (oidc, _) = New();
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(Token(key: RSA.Create(2048)), "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 中身を書き換えたら通さない()
     {
         var (oidc, _) = New();
@@ -90,14 +91,14 @@ public class OidcTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify($"{parts[0]}.{forged}.{parts[2]}", "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task nonce_が違えば通さない()
     {
         var (oidc, _) = New();
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(Token(), "other"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 宛先が違えば通さない()
     {
         var (oidc, _) = New();
@@ -106,7 +107,7 @@ public class OidcTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(t, "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 期限切れなら通さない()
     {
         var (oidc, _) = New();
@@ -115,7 +116,7 @@ public class OidcTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(t, "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 発行元が違えば通さない()
     {
         var (oidc, _) = New();
@@ -124,7 +125,7 @@ public class OidcTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(t, "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 壊れたトークンは形が違うと言う()
     {
         var (oidc, _) = New();
@@ -132,23 +133,23 @@ public class OidcTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify("!!!.!!!.!!!", "n1"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 知らない_kid_で何度来ても_JWKS_は取り直しすぎない()
     {
         var (oidc, idp) = New();
         await oidc.Verify(Token(), "n1");
         for (var i = 0; i < 5; i++)
             await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(Token(kid: $"x{i}"), "n1"));
-        await Assert.That(idp.JwksFetches).IsEqualTo(1);
+        Assert.AreEqual(1, idp.JwksFetches);
     }
 
-    [Test]
+    [TestMethod]
     public async Task JWKS_が一時的に取れなくても次のログインで取り直せる()
     {
         var (oidc, idp) = New();
         idp.JwksDown = true;
         await Assert.ThrowsAsync<InvalidOperationException>(() => oidc.Verify(Token(), "n1"));
         idp.JwksDown = false;
-        await Assert.That((await oidc.Verify(Token(), "n1")).Sub).IsEqualTo("u1");
+        Assert.AreEqual("u1", (await oidc.Verify(Token(), "n1")).Sub);
     }
 }
