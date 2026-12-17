@@ -20,22 +20,22 @@
     <TypeScriptIntegrityDarwinArm64>sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==</TypeScriptIntegrityDarwinArm64>
 
     <!-- renovate: datasource=github-releases depName=oxlint packageName=oxc-project/oxc extractVersion=^oxlint_v(?<version>.+)$ -->
-    <OxlintVersion>1.97.0</OxlintVersion>
-    <OxlintSha256LinuxX64>sha256:4bec99880b5826776df4e1bf46f51c80258bd4807281e4bd6a0dba4212dbcef2</OxlintSha256LinuxX64>
-    <OxlintSha256LinuxArm64>sha256:53c4403774bf89b65b9cfd28de9a8566ebd62a3ed0fba13bcc62696adc50a6fc</OxlintSha256LinuxArm64>
-    <OxlintSha256Win32X64>sha256:0097705e1e54856565b37f09a36af6b67166f07db9dbcc607a3a440768961268</OxlintSha256Win32X64>
-    <OxlintSha256Win32Arm64>sha256:45d377af571828002669f0342a4538b60e41d23fb1e36ad45a0679f7fe950396</OxlintSha256Win32Arm64>
-    <OxlintSha256DarwinX64>sha256:ab521295666909850486bb288c61016cf783151c101de8f38ec3c9ed9f2b45db</OxlintSha256DarwinX64>
-    <OxlintSha256DarwinArm64>sha256:4db3dcb0bf7e0b615a693187382798768b30978192ab94660efba1eec1e19035</OxlintSha256DarwinArm64>
+    <OxlintVersion>1.98.0</OxlintVersion>
+    <OxlintSha256LinuxX64>sha256:d2164b6549c2caf308ea755ca5aeab486fe7a0132e1bdc7f29d5f9423d1c559f</OxlintSha256LinuxX64>
+    <OxlintSha256LinuxArm64>sha256:4698e95af76f890d10b1f0df689eec041071329cfc71520e9d4fb358ff9f88fc</OxlintSha256LinuxArm64>
+    <OxlintSha256Win32X64>sha256:2b12e721566d7d92d8a89482f85fec7efb246b147a12274f46bed8079b67becf</OxlintSha256Win32X64>
+    <OxlintSha256Win32Arm64>sha256:dafb832072853a2d92b5694a3c55da486ed9475ea2fb799409e72391c1a05f51</OxlintSha256Win32Arm64>
+    <OxlintSha256DarwinX64>sha256:43033b146465082790cefc6cd865242f4409e1b3bcd73fb72223fea3e91a7d4e</OxlintSha256DarwinX64>
+    <OxlintSha256DarwinArm64>sha256:4502b0981bdcb2baf3742da4a360dd27698e203b71efc40356967bbb5e9297e4</OxlintSha256DarwinArm64>
 
     <!-- renovate: datasource=github-releases depName=oxfmt packageName=oxc-project/oxc extractVersion=^oxfmt_v(?<version>.+)$ -->
-    <OxfmtVersion>0.82.0</OxfmtVersion>
-    <OxfmtSha256LinuxX64>sha256:5986c149588d6d2023a735767d8acf0d518112b7c5e5de3e14dba32453b2e609</OxfmtSha256LinuxX64>
-    <OxfmtSha256LinuxArm64>sha256:3ada548274de095b8edb54741166f0aebc91561e7a1f5ed84299b872d64fe229</OxfmtSha256LinuxArm64>
-    <OxfmtSha256Win32X64>sha256:526ed71867d29e5cc6548872a19576fa7d37b65e2c181628a923ad36d75a4b62</OxfmtSha256Win32X64>
-    <OxfmtSha256Win32Arm64>sha256:42ab816284cd3a748c96eb11d2d786f64dd6ee2ebcf4a598e165a84d78f50870</OxfmtSha256Win32Arm64>
-    <OxfmtSha256DarwinX64>sha256:f024ea7e6137012938af8253cca16e0ae6bc7cac710c018d6b48c67f263881cb</OxfmtSha256DarwinX64>
-    <OxfmtSha256DarwinArm64>sha256:cf2e332a6b53b981ca48e568c9f3891dc607d6dec1e60cb1b7a5404f68b89866</OxfmtSha256DarwinArm64>
+    <OxfmtVersion>0.83.0</OxfmtVersion>
+    <OxfmtSha256LinuxX64>sha256:a5c76f580e4f57e4a853af57b6d4d8a217b1be25ad1736f5887fd64b62cd7df9</OxfmtSha256LinuxX64>
+    <OxfmtSha256LinuxArm64>sha256:d5b0030d10f176c8cef7ebdab6a8c872f56e2290814cf19b05fa73a2b353ffb3</OxfmtSha256LinuxArm64>
+    <OxfmtSha256Win32X64>sha256:715a0593a448c68d691120bf3f644d0aa12ba27985e4816730e53bf48714a3fd</OxfmtSha256Win32X64>
+    <OxfmtSha256Win32Arm64>sha256:1c9d17908ecd85095fcfb20a2b7228238c1ac9531cf87394909a99d3cdfb3616</OxfmtSha256Win32Arm64>
+    <OxfmtSha256DarwinX64>sha256:182849768980b02e9e544eb5dd263f465ea3cd87579345906eb3db2c7b83bb55</OxfmtSha256DarwinX64>
+    <OxfmtSha256DarwinArm64>sha256:7586663017faa8b9183e867aeaf9641294131ecca81441b9fce422df06d9d03d</OxfmtSha256DarwinArm64>
 
     <!-- renovate: datasource=npm depName=@xterm/xterm -->
     <XtermVersion>6.0.0</XtermVersion>
