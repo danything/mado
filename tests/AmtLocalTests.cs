@@ -200,6 +200,27 @@ public class AmtLocalTests
     }
 
     [TestMethod]
+    public async Task 中からの要求が重なっても_1_本ずつ順に通る()
+    {
+        var hub = new AgentHub(n => n == "main" ? Main : null, _ => { });
+        var (s, c) = await Pair();
+        using var stop = new CancellationTokenSource();
+        var control = hub.RunControl(Main, s, stop.Token, amt: true);
+        using var amt = new FakeAmtHttp();
+        var seen = new List<AgentMessage>();
+        var agent = FakeAgent(hub, c, amt.Port, seen, stop.Token);
+        using var wsman = new AmtWsman(hub.OpenAmt);
+        // 2 つのブラウザが同時に開いたとき。口は 1 本なので、後の要求は前が終わるのを待って同じように通る
+        var body = "<Envelope/>"u8.ToArray();
+        var all = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => wsman.Send(Z440, AmtRoute.Inside, null, null, body, TestContext.CancellationToken)));
+        Assert.IsTrue(all.All(r => r.Status == 401));
+        wsman.Dispose();
+        await stop.CancelAsync();
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        await agent.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+    }
+
+    [TestMethod]
     public async Task 中からはエージェントが_amt_を付けていなければ_503()
     {
         var hub = new AgentHub(n => n == "main" ? Main : null, _ => { });
