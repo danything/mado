@@ -1,7 +1,7 @@
 // mado-agent: mado から TCP で届かない PC(CGNAT の回線の先など)に入れるエージェント。docs/agent.md。
 // 受けの口は開けず、mado の /agent に外へ向けて張りっぱなしにして、mado から回された中継を自分の 127.0.0.1 の RDP へつなぐ。
 //
-//   mado-agent [--config <agent.json>]                     動かす。Windows ではサービス mado-agent(MSI が入れる)
+//   mado-agent [--config <agent.json>] [--name <名前>]      動かす。Windows ではサービス mado-agent(MSI が入れる)。--name は agent.json の name より先(DaemonSet)
 //   mado-agent keygen [--force] [--config <agent.json>]    鍵を作って key_file に置き、mado.json に書く key_sha256 を出す
 
 using System.Reflection;

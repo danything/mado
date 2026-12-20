@@ -19,4 +19,8 @@
   <ItemGroup>
     <ProjectReference Include="../server/Mado.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- エージェントの APF(ME と話すところ)は偽の ME で試す。exe のエージェントは参照できないので、ファイルだけを取り込む -->
+    <Compile Include="../agent/Apf.cs" LinkBase="agent" />
+  </ItemGroup>
 </Project>
