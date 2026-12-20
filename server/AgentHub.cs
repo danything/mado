@@ -45,13 +45,16 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
 
     public bool IsOnline(string name) => controls.ContainsKey(name);
 
+    /// <summary>そのエージェントがつながっていて、自分の機械の ME に届くと言っている(docs/amt-local.md)</summary>
+    public bool HasAmt(string name) => controls.TryGetValue(name, out var c) && c.Amt;
+
     /// <summary>
     /// /agent の 1 本。閉じるまで返らない。同じ名前で前からつながっている 1 本は閉じる。
     /// rtc はエージェントが WebRTC に答えられるとき(AgentProtocol.FeaturesHeader に rtc がある)
     /// </summary>
-    public async Task RunControl(Target agent, WebSocket ws, CancellationToken ct, bool rtc = false)
+    public async Task RunControl(Target agent, WebSocket ws, CancellationToken ct, bool rtc = false, bool amt = false)
     {
-        using var me = new Control(ws, rtc, ct);
+        using var me = new Control(ws, rtc, amt, ct);
         Control? old = null;
         controls.AddOrUpdate(agent.Name, me, (_, prev) =>
         {
@@ -95,23 +98,20 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
     public PendingRelay? Claim(Target agent, string id) =>
         pending.TryGetValue(id, out var p) && p.Agent == agent.Name && pending.TryRemove(KeyValuePair.Create(id, p)) ? p : null;
 
-    /// <summary>Relay.Divert。先がエージェントなら、エージェントの中継の WebSocket につなぐ</summary>
-    public async Task<bool> Divert(Target target, IRelayChannel client, byte[] request, Action<string> log, CancellationToken ct)
+    /// <summary>
+    /// エージェントに中継を 1 本張らせ、張られた WebSocket を返す。message は id から依頼を作る。
+    /// 返した PendingRelay の Done を終えるまで /agent/relay/&lt;id&gt; は開いたまま。いなければ 503、来なければ 504 の AgentUnavailable
+    /// </summary>
+    async Task<(WebSocket Ws, PendingRelay Pending)> Open(string name, Func<string, AgentMessage> message, CancellationToken ct)
     {
-        if (target.Kind != TargetKind.Agent) return false;
-        if (!controls.TryGetValue(target.Name, out var control))
-        {
-            await Relay.Fail(client, 503, $"agent {target.Name} is offline", log, ct);
-            return true;
-        }
+        if (!controls.TryGetValue(name, out var control)) throw new AgentUnavailable(503, $"agent {name} is offline");
         var id = Oidc.RandomToken(16);
-        var p = new PendingRelay(target.Name);
+        var p = new PendingRelay(name);
         pending[id] = p;
-        WebSocket ws;
         try
         {
-            await SendTo(target.Name, control, JsonSerializer.Serialize(new AgentMessage(id), AgentJson.Default.AgentMessage), ct);
-            ws = await p.Opened.Task.WaitAsync(wait, ct);
+            await SendTo(name, control, JsonSerializer.Serialize(message(id), AgentJson.Default.AgentMessage), ct);
+            return (await p.Opened.Task.WaitAsync(wait, ct), p);
         }
         catch (Exception e) when (e is TimeoutException or WebSocketException or IOException or ObjectDisposedException)
         {
@@ -120,10 +120,9 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
             if (p.Opened.TrySetCanceled() || !p.Opened.Task.IsCompletedSuccessfully)
             {
                 p.Done.TrySetResult();
-                await Relay.Fail(client, 504, $"agent {target.Name} did not open the relay", log, ct);
-                return true;
+                throw new AgentUnavailable(504, $"agent {name} did not open the relay");
             }
-            ws = p.Opened.Task.Result;
+            return (p.Opened.Task.Result, p);
         }
         catch
         {
@@ -131,6 +130,35 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
             p.Opened.TrySetCanceled();
             p.Done.TrySetResult();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 中からの道(docs/amt-local.md)。machine のエージェントに {"amt":"&lt;id&gt;"} を送り、エージェントが ME の WS-Man(16992)とつないだ
+    /// 中継をバイトの流れで返す。宛先はエージェントが決める。閉じると中継も閉じる
+    /// </summary>
+    public async Task<Stream> OpenAmt(string machine, CancellationToken ct)
+    {
+        if (!HasAmt(machine)) throw new AgentUnavailable(503, $"agent {machine} cannot reach AMT");
+        var (ws, p) = await Open(machine, id => new AgentMessage(Amt: id), ct);
+        log($"amt relay to {machine} (agent)");
+        return new RelayStream(ws, p);
+    }
+
+    /// <summary>Relay.Divert。先がエージェントなら、エージェントの中継の WebSocket につなぐ</summary>
+    public async Task<bool> Divert(Target target, IRelayChannel client, byte[] request, Action<string> log, CancellationToken ct)
+    {
+        if (target.Kind != TargetKind.Agent) return false;
+        WebSocket ws;
+        PendingRelay p;
+        try
+        {
+            (ws, p) = await Open(target.Name, id => new AgentMessage(id), ct);
+        }
+        catch (AgentUnavailable e)
+        {
+            await Relay.Fail(client, (ulong)e.Status, e.Message, log, ct);
+            return true;
         }
 
         log($"relay to {target.Name} (agent)");
@@ -210,13 +238,15 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
     }
 
     /// <summary>/agent の 1 本。送るのは 1 つずつ(WebSocket は同時に送れない)。rtc は WebRTC に答えられるか</summary>
-    sealed class Control(WebSocket ws, bool rtc, CancellationToken ct) : IDisposable
+    sealed class Control(WebSocket ws, bool rtc, bool amt, CancellationToken ct) : IDisposable
     {
         readonly CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         readonly SemaphoreSlim gate = new(1, 1);
 
         public CancellationToken Token => cts.Token;
         public bool Rtc => rtc;
+        /// <summary>自分の機械の ME に届くか(AgentProtocol.FeaturesHeader に amt)</summary>
+        public bool Amt => amt;
 
         public async Task Send(string text, CancellationToken ct)
         {
@@ -251,6 +281,64 @@ internal sealed class PendingRelay(string agent)
     {
         if (!Opened.TrySetResult(ws)) return;
         await Done.Task;
+    }
+}
+
+/// <summary>エージェントに中継を張らせられなかった。Status は 503(いない・ME に届かない)か 504(来ない)</summary>
+internal sealed class AgentUnavailable(int status, string message) : IOException(message)
+{
+    public int Status { get; } = status;
+}
+
+/// <summary>中継の WebSocket をバイトの流れにしたもの(AgentHub.OpenAmt)。閉じたら /agent/relay/&lt;id&gt; も閉じる</summary>
+internal sealed class RelayStream(WebSocket ws, PendingRelay p) : Stream
+{
+    readonly WebSocketStream inner = WebSocketStream.Create(ws, WebSocketMessageType.Binary, ownsWebSocket: false);
+    int closed;
+
+    public override bool CanRead => true;
+    public override bool CanWrite => true;
+    public override bool CanSeek => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override Task FlushAsync(CancellationToken ct) => Task.CompletedTask;
+    public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+    {
+        var n = await inner.ReadAsync(buffer, ct);
+        // エージェントが ME に届かなかったときは、中継を理由つきで閉じてくる
+        if (n == 0 && ws.CloseStatus is { } status && status != WebSocketCloseStatus.NormalClosure)
+            throw new IOException(ws.CloseStatusDescription is { Length: > 0 } d ? d : $"agent closed the relay ({status})");
+        return n;
+    }
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+    public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) => inner.WriteAsync(buffer, ct);
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) => inner.WriteAsync(buffer, offset, count, ct);
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref closed, 1) == 0)
+        {
+            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                try { await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); }
+                catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException) { }
+            p.Done.TrySetResult();
+        }
+        GC.SuppressFinalize(this);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && Interlocked.Exchange(ref closed, 1) == 0)
+        {
+            ws.Abort();
+            p.Done.TrySetResult();
+        }
+        base.Dispose(disposing);
     }
 }
 

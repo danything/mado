@@ -10,10 +10,11 @@ public sealed record TargetLink(string Name, string Href, string Kind, bool Curr
 
 /// <summary>
 /// つなぐ前の画面(/ と、RDP・AMT の先の /rdp/&lt;名前&gt;・/amt/&lt;名前&gt;)。Type と Name は選んでいる先で、/ では無い。
-/// Logins は保存を残してよい先(一覧に無い先の保存は画面が消す。saved-login.ts)の JSON
+/// Logins は保存を残してよい先(一覧に無い先の保存は画面が消す。saved-login.ts)の JSON。
+/// Inside は AMT の先を中からの道(エージェント経由。SOL・IDE-R は無い)で扱うとき(docs/amt-local.md)
 /// </summary>
 public sealed record HomePage(string User, string Version, TargetLink[] Targets, string? Type, string? Name, bool Agent,
-    string Ws, string? Wt, string? Stun, string Logins);
+    string Ws, string? Wt, string? Stun, string Logins, bool Inside = false);
 
 /// <summary>Talos のダッシュボード(/talos/&lt;名前&gt;)。中身の値は /ws/talos で mado が送る(DashMessage)</summary>
 public sealed record TalosPage(string Name, string Ws, TalosNote? Note);

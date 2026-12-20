@@ -202,7 +202,7 @@ public class ConfigTests
     [DataRow("{ \"name\": \"a\", \"type\": \"agent\", \"key_sha256\": \"zz\" }", "key_sha256 が要る")]
     [DataRow("{ \"type\": \"agent\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "name が要る")]
     [DataRow("{ \"name\": \"a\", \"type\": \"agent\", \"host\": \"x\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "name と key_sha256 だけ")]
-    [DataRow("{ \"host\": \"x\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "type が agent のときだけ")]
+    [DataRow("{ \"host\": \"x\", \"key_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\" }", "type が agent か amt のときだけ")]
     public async Task エージェントの先の間違いは起動時に止める(string target, string message)
     {
         var e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"targets\": [{target}] }}"));

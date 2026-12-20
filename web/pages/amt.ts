@@ -9,12 +9,14 @@ import { $, describe, newToken, setNote } from "../page.ts";
 const home = $<HTMLElement>("#home");
 const status = $<HTMLElement>("#status");
 const ws = home.dataset.ws ?? "";
+// 中からの道(エージェント経由。SOL・IDE-R は無い)。mado が開いたときに決める(docs/amt-local.md の「担当」)
+const inside = home.dataset.inside !== undefined;
 
 await loginForm(
   "amt",
   async (login, keep) => {
     setNote(status, "AMT に接続しています…");
-    const view = new AmtView(login, { ws, newToken });
+    const view = new AmtView(login, { ws, newToken, inside });
     try {
       await view.open();
     } catch (err) {
