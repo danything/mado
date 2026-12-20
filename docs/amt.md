@@ -2,6 +2,7 @@
 
 mado は RDP の PC のほかに、Intel AMT(vPro)の機械を `targets` に並べられる。今できるのは電源の状態を見ることと電源の操作、SOL(Serial over LAN)の端末、IDE-R(手元の ISO を CD-ROM として見せて起動する)。
 KVM はまだ無い。
+ここに書くのは外から(LAN で AMT の port に)つなぐ道。その機械の中のエージェントを通る道は [amt-local.md](amt-local.md)(設計)。
 AMT の先で Talos が動いているなら、Talos のダッシュボードは AMT とは別の先(`"type": "talos"`)として一覧に並べ、AMT の認証なしで開く([talos.md](talos.md))。
 
 ```
