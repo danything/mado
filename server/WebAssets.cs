@@ -6,10 +6,10 @@ using System.Text.RegularExpressions;
 
 namespace Mado;
 
-/// web/ を bun で束ねて縮めたスクリプトと CSS(web/web.targets)を、exe の中から /assets/ の下に配る(HTML は Slices/ が書く)。ページの入口の名前にはハッシュが入らないので、
-/// web/ を tsc で書き出した画面(web/web.targets)を、exe の中から配る。名前に内容のハッシュが入らないので、
+/// <summary>
+/// web/ を bun で束ねて縮めたスクリプトと CSS(web/web.targets)を、exe の中から /assets/ の下に配る(HTML は Slices/ が書く)。
+/// ページの入口の名前にはハッシュが入らないので、どれも「使う前に確かめる」(Cache-Control: no-cache)にして、中身の SHA-256 から作った ETag で 304 を返す。
 /// 文字のものはビルドで Brotli と gzip で縮めたもの(x.js.br と x.js.gz)も入れてある。
-/// 束ねも縮めもしていないので、文字のものはビルドで Brotli と gzip で縮めたもの(x.js.br と x.js.gz)も入れてある。
 /// </summary>
 internal static partial class WebAssets
 {
