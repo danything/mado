@@ -30,7 +30,7 @@ internal sealed class ApfStream : Stream
 {
     public const byte Disconnect = 1, ServiceRequest = 5, ServiceAccept = 6, GlobalRequest = 80, RequestSuccess = 81, RequestFailure = 82,
         ChannelOpen = 90, ChannelOpenConfirmation = 91, ChannelOpenFailure = 92, WindowAdjust = 93, ChannelData = 94, ChannelClose = 97,
-        ProtocolVersion = 192, KeepAliveRequest = 208, KeepAliveReply = 209;
+        UserAuthRequest = 50, UserAuthSuccess = 52, ProtocolVersion = 192, KeepAliveRequest = 208, KeepAliveReply = 209;
     /// <summary>こちらの受けの窓。rpc-go と LMS と同じ大きさ</summary>
     public const uint RxWindow = 4096;
     const uint OurChannel = 1;
@@ -217,6 +217,10 @@ internal sealed class ApfStream : Stream
                 }
                 return null;
             }
+            case UserAuthRequest:
+                // ローカルの LME では認証しない(LMS と同じく成功で返す)
+                await Send([UserAuthSuccess], stop.Token);
+                return null;
             case KeepAliveRequest:
                 await Send(Message(KeepAliveReply, U32(1)), stop.Token);
                 return null;

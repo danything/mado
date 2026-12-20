@@ -67,6 +67,7 @@ public class ApfTests
                     {
                         Send(m);
                         Send(Str(ApfStream.ServiceRequest, "pfwd@amt.intel.com"));
+                        Send(Str(ApfStream.UserAuthRequest, ""));
                         foreach (var p in ports)
                         {
                             var rest = new byte[1 + 4 + 9 + 4];
@@ -164,6 +165,8 @@ public class ApfTests
         Assert.AreSequenceEqual(new uint[] { 623, 16992 }, ok.Order().ToArray());
         // KEEPALIVE には cookie を返す
         Assert.Contains(m => m[0] == ApfStream.KeepAliveReply && BinaryPrimitives.ReadUInt32BigEndian(m.AsSpan(1)) == 0xC0FFEE, sent);
+        // USERAUTH_REQUEST は成功で返す(LMS と同じ)
+        Assert.Contains(m => m is [ApfStream.UserAuthSuccess], sent);
         // ME から開くチャンネルは断る
         Assert.Contains(m => m[0] == ApfStream.ChannelOpenFailure && BinaryPrimitives.ReadUInt32BigEndian(m.AsSpan(1)) == 77, sent);
         // 受けた分は窓を戻す
