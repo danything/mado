@@ -89,7 +89,7 @@ libdatachannel はリリースの `datachannel.dll`(x64 で 1 つ、約 7 MB)を
 
 - 画面を動画にして送ること(RDP をそのまま運ぶ。描くのは今どおりブラウザ)
 - TURN(mado の中継で足りる)
-- AMT・Talos の先をエージェントの向こうに置くこと(要るなら別に考える)
+- Talos の先をエージェントの向こうに置くこと(AMT は [amt-local.md](amt-local.md))
 
 ## 試験で分かったこと
 
