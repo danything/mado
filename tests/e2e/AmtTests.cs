@@ -105,6 +105,18 @@ public class AmtTests
         // 3. パスワードが違えば AmtAuthError
         checks.Check(S("wrong") == "AmtAuthError", $"違うパスワードは断られる ({S("wrong")})");
 
+        // 2b. 中からの道: host の無い先を、エージェントの中継で同じ偽の AMT に届ける(Digest もそのまま)
+        checks.Check(S("i1") == "2" && S("i2") == "0" && S("i3") == "8" && S("i4") == "0",
+            $"中から電源の状態を読んで切って入れる ({S("i1")} {S("i2")} {S("i3")} {S("i4")} {(r.TryGetProperty("inside", out var ie) ? ie : "")})");
+        // 6b. 中からは SOL・IDE-R の中継をしない
+        checks.Check(S("insideToken") == "token rejected", $"中からの先のトークンは /ws/amt で断る ({S("insideToken")})");
+        var insidePage = await (await http.SendAsync(Request(HttpMethod.Get, "/amt/z440-inside", cookie, null), TestContext.CancellationToken)).Content.ReadAsStringAsync(TestContext.CancellationToken);
+        checks.Check(insidePage.Contains("data-inside") && insidePage.Contains("AMT・中から")
+            && System.Text.RegularExpressions.Regex.IsMatch(insidePage, "id=\"amt-sol\"[^>]*hidden") && System.Text.RegularExpressions.Regex.IsMatch(insidePage, "id=\"ider-boot\"[^>]*hidden"),
+            "中からの先のページは印を付け、SOL と ISO のボタンを隠す");
+        var outsidePage = await (await http.SendAsync(Request(HttpMethod.Get, "/amt/z440-amt", cookie, null), TestContext.CancellationToken)).Content.ReadAsStringAsync(TestContext.CancellationToken);
+        checks.Check(!outsidePage.Contains("data-inside") && !System.Text.RegularExpressions.Regex.IsMatch(outsidePage, "id=\"amt-sol\"[^>]*hidden"), "外からの先のページはそのまま");
+
         // 4. 宛先の制限: RDP の先、無い先、Origin の違い、ログインなし
         Task<HttpResponseMessage> Post(string name, string? c, string? o, string body = "<x/>") =>
             http.SendAsync(Request(HttpMethod.Post, $"/api/amt/{Uri.EscapeDataString(name)}/wsman", c, o,
@@ -171,6 +183,16 @@ public class AmtTests
           } catch (e) {
             out.wrong = e instanceof AmtAuthError ? "AmtAuthError" : String(e);
           }
+          // 中からの道(host の無い先。エージェント amt-agent の中継を通る)
+          const inside = new WsmanClient("z440-inside", FAKE.username, FAKE.password);
+          try {
+            out.i1 = (await inside.power()).state;
+            out.i2 = await inside.changePower(8);
+            out.i3 = (await inside.power()).state;
+            out.i4 = await inside.changePower(2);
+          } catch (e) {
+            out.inside = String(e);
+          }
 
           const token = async (target) =>
             (await (await fetch(`/api/token?target=${encodeURIComponent(target)}`)).json()).token;
@@ -210,6 +232,11 @@ public class AmtTests
             const { io, closed } = await openWs();
             io.write(new TextEncoder().encode(`${await token("pc")}\n`));
             out.rdpToken = await Promise.race([closed, sleep(5000, "timeout")]);
+          }
+          {
+            const { io, closed } = await openWs();
+            io.write(new TextEncoder().encode(`${await token("z440-inside")}\n`));
+            out.insideToken = await Promise.race([closed, sleep(5000, "timeout")]);
           }
           {
             const { io } = await openWs();

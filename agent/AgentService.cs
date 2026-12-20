@@ -9,6 +9,8 @@ namespace Mado.Agent;
 /// mado の /agent に WebSocket を張りっぱなしにし、mado からの依頼に答える(docs/agent.md)。
 ///   - 中継の依頼({"relay":"&lt;id&gt;"}): /agent/relay/&lt;id&gt; を張って、その上で Relay.Run を動かす
 ///   - WebRTC の offer({"rtc":…}): libdatachannel で answer を作って /agent で返し、DataChannel `rdp` が開いたらその上で Relay.Run を動かす
+///   - AMT の中継の依頼({"amt":"&lt;id&gt;"}): /agent/relay/&lt;id&gt; を張り、自分の機械の ME の WS-Man(16992)とつなぐ(docs/amt-local.md)。
+///     LMS の 127.0.0.1:16992 に届けばそこへ、届かなければ Linux では /dev/mei* の APF で。どちらもだめなら中継を理由つきで閉じる
 /// つなぐ先は 127.0.0.1 の RDP に決まっている。proxy_auth はここでは見ない(中継はトークンを mado が確かめてから回してくる。
 /// DataChannel は DTLS の指紋で offer を作ったブラウザに結びつき、offer はログインした人のものだけを mado が回してくる)。
 /// 切れたら 1 秒から倍々に、60 秒まで空けて張り直す。1 分より長くつながっていたら 1 秒に戻す
@@ -22,6 +24,11 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
     static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(20);
     /// <summary>同時に持つ PeerConnection の数。1 つごとに UDP の口とスレッドを使う</summary>
     const int MaxPeers = 8;
+    /// <summary>LMS の 127.0.0.1:16992 につなぐのを待つ時間</summary>
+    static readonly TimeSpan LmsConnectTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>ME の LME のクライアントには 1 本ずつつなぐ(ME はチャンネルを閉じると APF の手順を捨てる)</summary>
+    readonly SemaphoreSlim meGate = new(1, 1);
 
     readonly Target rdp = new("rdp", "127.0.0.1", config.RdpPort);
     readonly string auth = "Bearer " + Convert.ToBase64String(key);
@@ -75,8 +82,8 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
     async Task RunControl(CancellationToken stop)
     {
         using var ws = Socket();
-        // WebRTC に答えられることを知らせる。無ければ mado は offer を送らない
-        if (rtc) ws.Options.SetRequestHeader(AgentProtocol.FeaturesHeader, "rtc");
+        // できることを知らせる。rtc が無ければ mado は offer を送らない。amt はこの版が AMT の中継をできること(ME に届くかは中継のたびに見る)
+        ws.Options.SetRequestHeader(AgentProtocol.FeaturesHeader, rtc ? "rtc,amt" : "amt");
         // 死んだ接続に気づけるよう、pong を待つ
         ws.Options.KeepAliveTimeout = AgentProtocol.KeepAlive;
         await ws.ConnectAsync(Url(AgentProtocol.Path), stop);
@@ -112,6 +119,8 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
                 _ = Task.Run(() => Relay(id, stop), stop);
             else if (m?.Rtc is { Id.Length: > 0 } offer)
                 _ = Task.Run(() => Answer(offer, Reply, stop), stop);
+            else if (m?.Amt is { Length: > 0 } amtId)
+                _ = Task.Run(() => AmtRelay(amtId, stop), stop);
         }
     }
 
@@ -138,6 +147,99 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
         {
             log("relay close");
         }
+    }
+
+    /// <summary>1 本の AMT の中継。宛先は自分の機械の ME の 16992 に決まっていて、mado からは選べない</summary>
+    async Task AmtRelay(string id, CancellationToken stop)
+    {
+        log("amt relay open");
+        try
+        {
+            using var ws = Socket();
+            await ws.ConnectAsync(Url(AgentProtocol.RelayPath + Uri.EscapeDataString(id)), stop);
+            Stream me;
+            bool gated;
+            try
+            {
+                (me, gated) = await OpenMe(stop);
+            }
+            catch (IOException e)
+            {
+                log($"amt: ME に届かない: {e.Message}");
+                // NormalClosure 以外で閉じる(mado は理由を 502 の文に出す)
+                await ws.CloseAsync(WebSocketCloseStatus.InternalServerError, CloseReason($"cannot reach AMT: {e.Message}"), stop);
+                return;
+            }
+            try
+            {
+                await using (me) await Mado.Relay.Splice(new WebSocketChannel(ws), me, stop);
+            }
+            finally
+            {
+                if (gated) meGate.Release();
+            }
+            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop);
+        }
+        catch (Exception e) when (e is WebSocketException or IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            log($"amt relay ended: {e.Message}");
+        }
+        catch (Exception e)
+        {
+            log($"amt relay error: {e.Message}");
+        }
+        finally
+        {
+            log("amt relay close");
+        }
+    }
+
+    /// <summary>
+    /// ME の WS-Man への口。LMS(Windows はふつうこれ)、無ければ Linux では MEI の APF。
+    /// MEI のときだけ LME に 1 本ずつにする(gated が true なら、使い終えたら meGate を返す)
+    /// </summary>
+    async Task<(Stream, bool)> OpenMe(CancellationToken stop)
+    {
+        string lms;
+        var tcp = new System.Net.Sockets.TcpClient { NoDelay = true };
+        try
+        {
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            wait.CancelAfter(LmsConnectTimeout);
+            await tcp.ConnectAsync(System.Net.IPAddress.Loopback, AgentProtocol.AmtPort, wait.Token);
+            // TcpClient の NetworkStream は socket を持つ(閉じると socket も閉じる)
+            return (tcp.GetStream(), false);
+        }
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or OperationCanceledException && !stop.IsCancellationRequested)
+        {
+            tcp.Dispose();
+            lms = e is OperationCanceledException ? "LMS が答えない" : "LMS が無い";
+        }
+        if (!OperatingSystem.IsLinux()) throw new IOException($"{lms}(127.0.0.1:{AgentProtocol.AmtPort})");
+        await meGate.WaitAsync(stop);
+        try
+        {
+            Mei mei;
+            try { mei = Mei.Open(); }
+            catch (IOException e) { throw new IOException($"{lms}、{e.Message}"); }
+            return (await ApfStream.Open(mei, AgentProtocol.AmtPort, stop), true);
+        }
+        catch
+        {
+            meGate.Release();
+            throw;
+        }
+    }
+
+    /// <summary>WebSocket の閉じる理由は 123 バイトまで。UTF-8 の文字の途中で切らない</summary>
+    internal static string CloseReason(string s)
+    {
+        var bytes = Encoding.UTF8.GetBytes(s);
+        if (bytes.Length <= 123) return s;
+        var n = 123;
+        while (n > 0 && (bytes[n] & 0xC0) == 0x80) n--;
+        return Encoding.UTF8.GetString(bytes, 0, n);
     }
 
     /// <summary>
