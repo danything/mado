@@ -69,7 +69,7 @@ $page = [Text.Encoding]::UTF8.GetBytes(@"
 </ul>
 </nav>
 <dialog id="cert" aria-labelledby="cert-title" aria-describedby="cert-lead"><article><header><h2 id="cert-title"></h2></header><p id="cert-lead"></p><dl id="cert-info"></dl>
-<footer><button type="button" class="secondary" value="cancel">取消</button><button type="button" value="trust"></button></footer></article></dialog>
+<footer><form method="dialog"><button class="secondary" value="cancel">取消</button><button value="trust"></button></form></footer></article></dialog>
 <div id="screen" class="idle"></div>
 <pre id="diag" hidden></pre>
 <script type="module" src="/assets/rdp.js"></script>
