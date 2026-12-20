@@ -309,7 +309,7 @@ internal sealed class RelayStream(WebSocket ws, PendingRelay p) : Stream
         var n = await inner.ReadAsync(buffer, ct);
         // エージェントが ME に届かなかったときは、中継を理由つきで閉じてくる
         if (n == 0 && ws.CloseStatus is { } status && status != WebSocketCloseStatus.NormalClosure)
-            throw new IOException(ws.CloseStatusDescription is { Length: > 0 } d ? d : $"agent closed the relay ({status})");
+            throw new IOException(ws.CloseStatusDescription is { Length: > 0 } d ? d.ReplaceLineEndings(" ") : $"agent closed the relay ({status})");
         return n;
     }
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
