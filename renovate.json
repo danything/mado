@@ -3,7 +3,7 @@
   "extends": ["github>5ym/repo-config"],
   "customManagers": [
     {
-      "description": "web/web.targets の *Version (tsc・oxlint・oxfmt・xterm.js・addon-fit・Blades CSS) と agent/libdatachannel.targets (libdatachannel)。ビルドと lint が npm か GitHub のリリースから取って integrity と照らす",
+      "description": "web/web.targets の *Version (Bun・xterm.js・addon-fit・Blades CSS) と agent/libdatachannel.targets (libdatachannel)。ビルドが npm か GitHub のリリースから取って integrity と照らす",
       "customType": "regex",
       "managerFilePatterns": [
         "/^web/web\\.targets$/",
@@ -19,9 +19,7 @@
       "description": "web/web.targets と agent/libdatachannel.targets の版を上げたら、同じ枝で固定したハッシュ (npm の dist.integrity・GitHub のリリースの digest) を書き換える (scripts/renovate-post-upgrade.mjs。README の「版上げ」)",
       "matchManagers": ["custom.regex"],
       "matchDepNames": [
-        "typescript",
-        "oxlint",
-        "oxfmt",
+        "bun",
         "@xterm/xterm",
         "@xterm/addon-fit",
         "@sveti/blades",
@@ -34,24 +32,15 @@
       }
     },
     {
-      "description": "tsc は別の PR にする。自動で入るので公開から 3 日待つ (乗っ取られた版が見つかって消されるのを待つ)。7 を使う (repo-config の typescript <7 は svelte-check のためのもの)",
+      "description": "Bun (型・束ね・lint・整形。ビルドの道具)。別の PR にし、自動で入るので公開から 3 日待つ (乗っ取られた版が見つかって消されるのを待つ)",
       "matchManagers": ["custom.regex"],
-      "matchDepNames": ["typescript"],
-      "allowedVersions": ">=7",
-      "groupName": "typescript",
-      "groupSlug": "typescript",
+      "matchDepNames": ["bun"],
+      "groupName": "bun",
+      "groupSlug": "bun",
       "minimumReleaseAge": "3 days"
     },
     {
-      "description": "oxlint と oxfmt (同じ日に出る)。別の PR にし、tsc と同じく 3 日待つ",
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["oxlint", "oxfmt"],
-      "groupName": "oxc",
-      "groupSlug": "oxc",
-      "minimumReleaseAge": "3 days"
-    },
-    {
-      "description": "画面が読む xterm.js・addon-fit・Blades CSS。別の PR にし、tsc と同じく 3 日待つ",
+      "description": "画面が読む xterm.js・addon-fit・Blades CSS。別の PR にし、Bun と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["@xterm/xterm", "@xterm/addon-fit", "@sveti/blades"],
       "groupName": "web vendor",

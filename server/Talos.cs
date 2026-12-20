@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
+using Mado.Slices;
 
 namespace Mado;
 
@@ -270,7 +271,7 @@ internal sealed class TalosDashboard(Func<DateTimeOffset>? clock = null)
             // つながらなかったら、次に読めたときの差は前の回からにしない
             _cpu = null;
             _procCpu = [];
-            return new TalosError("error", reason, detail);
+            return new TalosError(reason, detail);
         }
         var now = _now();
         var errors = all.Select((x, i) => x.IsCompletedSuccessfully ? null : $"{Names[i]}: {TalosFailure.Of(x.Exception?.InnerException ?? new TimeoutException()).Reason}")
@@ -311,7 +312,7 @@ internal sealed class TalosDashboard(Func<DateTimeOffset>? clock = null)
             _procAt = now;
         }
 
-        return new TalosStat("stat",
+        return new TalosStat(
             hostname.IsCompletedSuccessfully ? hostname.Result : null,
             version.IsCompletedSuccessfully ? version.Result.Tag : null,
             boot, now.ToUnixTimeSeconds(), cpu,
@@ -368,11 +369,12 @@ internal sealed class TalosLines
 ///
 /// 1. 最初にテキストで {"token": "..."} を送る。token は /api/token の使い捨てのもの。
 ///    トークンの中の先が Talos の先(mado.json の type が talos)のときだけ続ける
-/// 2. mado が Talos API(mTLS、talosconfig の鍵)を読み、JSON のテキストで流す。ブラウザからは何も足せない(読むだけ)
-///    - {"t":"stat", …}: 2 秒ごとの中身(TalosStat)
-///    - {"t":"log","source":"kernel"|"machined","lines":[…],"reset":true}: ログ。reset はつなぎ直したので前の行を消す
-///    - {"t":"error","reason":…}: 読めなかった(ノードが止まっているなど)。5 秒ごとに読み直し、読めたら stat に戻る
-/// 3. 閉じるのはブラウザ。mado が閉じるのは始められないとき(理由つき。WebSocket の理由は 123 バイトまで)
+/// 2. mado が Talos API(mTLS、talosconfig の鍵)を読み、値(Slices/Pages.cs の DashMessage)を JSON のテキストで流す。
+///    画面は同じ id の要素と差し替えるだけ(pages/talos.ts)。ブラウザからは何も足せない(読むだけ)
+///    - #talos-stat: 2 秒ごとの中身。読めない間(ノードが止まっているなど)は最後の中身を薄くして送り、5 秒ごとに読み直す
+///    - #talos-log-kernel・#talos-log-machined: ログの行(足す。data-reset はつなぎ直したので前の行を消す)
+///    - #talos-status: バーの状態の文。読めなくなったとき・理由が変わったとき・戻ったとき(期限の知らせ)だけ
+/// 3. 閉じるのはブラウザ。mado が閉じるのは始められないとき(理由の文を送ってから。WebSocket の理由は短い英語)
 /// </summary>
 internal static class TalosRelay
 {
@@ -382,8 +384,12 @@ internal static class TalosRelay
     const int MaxMessage = 4 * 1024;
     static int _active;
     static readonly TimeSpan Interval = TimeSpan.FromSeconds(2), Retry = TimeSpan.FromSeconds(5);
+    /// <summary>ログを送るまで溜める時間(Dmesg は最初に何千行も 1 行ずつ届く)</summary>
+    static readonly TimeSpan LogFlush = TimeSpan.FromMilliseconds(100);
     /// <summary>machined のログを、つないだときに遡る行数</summary>
     const int TailLines = 200;
+    /// <summary>画面に残すログの行数(ログごと)。1 度に送るのもここまで</summary>
+    public const int LogLines = 500;
 
     public static async Task Serve(string user, WebSocket ws, Func<string?, Target?> authorize, TalosOpener open,
         Action<string> log, Action<int> sessions, CancellationToken ct)
@@ -459,7 +465,7 @@ internal static class TalosRelay
             }
             log($"talos dashboard {target.Name} (node {talos.Node})");
             using (machine)
-                await Pump(ws, machine, buf, interval ?? Interval, log, ct);
+                await Pump(ws, machine, buf, interval ?? Interval, () => TalosText.Expiry(TalosSecret.NotAfterOf(talos.Talosconfig), DateTimeOffset.UtcNow), log, ct);
             log($"talos dashboard {target.Name}: closed");
         }
         finally
@@ -468,14 +474,16 @@ internal static class TalosRelay
         }
     }
 
+    static string Json(DashMessage m) => JsonSerializer.Serialize(m, DashJson.Default.DashMessage);
+
     /// <summary>読んだものを流す。ブラウザが閉じたら(か、大きすぎるメッセージ)全部止める</summary>
-    static async Task Pump(WebSocket ws, ITalosMachine machine, byte[] buf, TimeSpan interval, Action<string> log, CancellationToken ct)
+    static async Task Pump(WebSocket ws, ITalosMachine machine, byte[] buf, TimeSpan interval, Func<TalosNote?> expiry, Action<string> log, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = stop.Token;
         // 送るのは 1 本のタスクだけ(WebSocket は同時に送れない)。遅いブラウザには作る側が待つ
         var outbox = Channel.CreateBounded<string>(new BoundedChannelOptions(256) { SingleReader = true });
-        Task Send(string json) => outbox.Writer.WriteAsync(json, token).AsTask();
+        Task Send(DashMessage m) => outbox.Writer.WriteAsync(Json(m), token).AsTask();
         var sender = Task.Run(async () =>
         {
             await foreach (var json in outbox.Reader.ReadAllAsync(token))
@@ -484,20 +492,31 @@ internal static class TalosRelay
         var poll = Task.Run(async () =>
         {
             var dash = new TalosDashboard();
-            string? lastError = null;
+            TalosStat? last = null;
+            // live になったか(バーの文を期限の知らせに戻す)、読めない理由の文(同じ文を 5 秒ごとに送り直さない)
+            var live = false;
+            string? error = null;
             while (true)
             {
                 var r = await dash.Poll(machine, token);
                 if (r is TalosError e)
                 {
-                    if (e.Reason != lastError) log($"talos: {e.Reason}{(e.Detail is null ? "" : $" ({e.Detail})")}");
-                    lastError = e.Reason;
-                    await Send(JsonSerializer.Serialize(e, ApiJson.Default.TalosError));
+                    var text = TalosText.Failure(e.Reason, e.Detail);
+                    if (text != error)
+                    {
+                        log($"talos: {e.Reason}{(e.Detail is null ? "" : $" ({e.Detail})")}");
+                        await Send(new(Note: new(text, "error")));
+                    }
+                    // 最後に読めた値を薄く残す
+                    if (live || error is null) await Send(new(Stat: DashStat.Of(last, "stale")));
+                    (live, error) = (false, text);
                     await Task.Delay(Retry, token);
                     continue;
                 }
-                lastError = null;
-                await Send(JsonSerializer.Serialize((TalosStat)r, ApiJson.Default.TalosStat));
+                var stat = (TalosStat)r;
+                if (!live) await Send(new(Note: expiry() ?? new TalosNote("")));
+                await Send(new(Stat: DashStat.Of(stat, "live")));
+                (last, live, error) = (stat, true, null);
                 await Task.Delay(interval, token);
             }
         }, CancellationToken.None);
@@ -520,27 +539,47 @@ internal static class TalosRelay
         await Quiet(up);
     }
 
-    /// <summary>ログを流し続ける。切れたら 5 秒あとにつなぎ直し、前の行を消させる(Dmesg は今ある分を全部送り直すため)</summary>
-    static async Task Logs(string source, Func<CancellationToken, IAsyncEnumerable<byte[]>> open, bool whole, Func<string, Task> send, CancellationToken ct)
+    /// <summary>
+    /// ログを流し続ける。届いた行は LogFlush の間まとめてから送る。切れたら 5 秒あとにつなぎ直し、前の行を消させる(Dmesg は今ある分を全部送り直すため)
+    /// </summary>
+    static async Task Logs(string source, Func<CancellationToken, IAsyncEnumerable<byte[]>> open, bool whole, Func<DashMessage, Task> send, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            var reset = true;
-            var lines = new TalosLines();
-            try
+            var lines = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+            var read = Task.Run(async () =>
             {
-                await foreach (var chunk in open(ct))
+                var split = new TalosLines();
+                try
                 {
-                    var l = lines.Push(chunk, whole);
-                    if (l.Length == 0) continue;
-                    await send(JsonSerializer.Serialize(new TalosLog("log", source, l, reset ? true : null), ApiJson.Default.TalosLog));
-                    reset = false;
+                    await foreach (var chunk in open(ct))
+                        foreach (var l in split.Push(chunk, whole))
+                            lines.Writer.TryWrite(l);
                 }
-            }
-            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // つながらないことは stat の側(#talos-status)で知らせる
+                }
+                finally
+                {
+                    lines.Writer.TryComplete();
+                }
+            }, CancellationToken.None);
+            var reset = true;
+            while (await lines.Reader.WaitToReadAsync(ct))
             {
-                // つながらないことは stat の側(error)で知らせる
+                await Task.Delay(LogFlush, ct);
+                var batch = new Queue<string>();
+                while (lines.Reader.TryRead(out var l))
+                {
+                    batch.Enqueue(l);
+                    if (batch.Count > LogLines) batch.Dequeue();
+                }
+                // 画面に残すより多ければ、前の行は要らない
+                await send(new(Log: new(source, [.. batch], reset || batch.Count == LogLines)));
+                reset = false;
             }
+            await read;
             await Task.Delay(Retry, ct);
         }
     }
@@ -580,9 +619,17 @@ internal static class TalosRelay
         catch (Exception e) when (e is IOException or WebSocketException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { }
     }
 
+    /// <summary>始められなかった。理由の文をバーに出させてから閉じる</summary>
     static async Task Fail(WebSocket ws, string reason, Action<string> log, string? detail = null)
     {
         log($"talos relay failed: {detail ?? reason}");
+        try
+        {
+            if (ws.State == WebSocketState.Open)
+                await ws.SendAsync(Encoding.UTF8.GetBytes(Json(new(Note: new(TalosText.Closed(reason), "error")))),
+                    WebSocketMessageType.Text, true, CancellationToken.None);
+        }
+        catch (Exception e) when (e is IOException or WebSocketException or ObjectDisposedException) { }
         await CloseOutput(ws, reason);
     }
 }
@@ -590,78 +637,36 @@ internal static class TalosRelay
 /// <summary>/ws/talos の最初のメッセージ</summary>
 internal sealed record TalosHello([property: JsonPropertyName("token")] string? Token);
 
-/// <summary>2 秒ごとの中身。読めなかったものは無い(errors にその名前と理由)</summary>
-internal sealed record TalosStat(
-    [property: JsonPropertyName("t")] string T,
-    [property: JsonPropertyName("hostname")] string? Hostname,
-    [property: JsonPropertyName("version")] string? Version,
-    /// <summary>起動した時刻(Unix 秒)。稼働時間は now との差</summary>
-    [property: JsonPropertyName("boot")] long? Boot,
-    [property: JsonPropertyName("now")] long Now,
-    [property: JsonPropertyName("cpu")] TalosCpuJson? Cpu,
-    [property: JsonPropertyName("memory")] TalosMemoryJson? Memory,
-    [property: JsonPropertyName("load")] double[]? Load,
-    [property: JsonPropertyName("procs")] TalosProcsJson? Procs,
-    [property: JsonPropertyName("top")] TalosTopJson[]? Top,
-    [property: JsonPropertyName("services")] TalosServiceJson[]? Services,
-    [property: JsonPropertyName("errors")] string[]? Errors);
+/// <summary>2 秒ごとの中身。読めなかったものは無い(Errors にその名前と理由)。Boot と Now は Unix 秒(稼働時間は差)</summary>
+public sealed record TalosStat(string? Hostname, string? Version, long? Boot, long Now, TalosCpuJson? Cpu, TalosMemoryJson? Memory,
+    double[]? Load, TalosProcsJson? Procs, TalosTopJson[]? Top, TalosServiceJson[]? Services, string[]? Errors);
 
-/// <summary>CPU の割合(%)。最初の回は差が無いので usage などは無い</summary>
-internal sealed record TalosCpuJson(
-    [property: JsonPropertyName("usage")] double? Usage,
-    [property: JsonPropertyName("user")] double? User,
-    [property: JsonPropertyName("system")] double? System,
-    [property: JsonPropertyName("iowait")] double? Iowait,
-    [property: JsonPropertyName("cores")] int Cores);
+/// <summary>CPU の割合(%)。最初の回は差が無いので Usage などは無い</summary>
+public sealed record TalosCpuJson(double? Usage, double? User, double? System, double? Iowait, int Cores);
 
-/// <summary>メモリ(バイト)。used は total − available</summary>
-internal sealed record TalosMemoryJson(
-    [property: JsonPropertyName("total")] ulong Total,
-    [property: JsonPropertyName("used")] ulong Used,
-    [property: JsonPropertyName("available")] ulong Available,
-    [property: JsonPropertyName("cached")] ulong Cached,
-    [property: JsonPropertyName("buffers")] ulong Buffers);
+/// <summary>メモリ(バイト)。Used は Total − Available</summary>
+public sealed record TalosMemoryJson(ulong Total, ulong Used, ulong Available, ulong Cached, ulong Buffers);
 
-internal sealed record TalosProcsJson(
-    [property: JsonPropertyName("total")] int? Total,
-    [property: JsonPropertyName("running")] ulong Running,
-    [property: JsonPropertyName("blocked")] ulong Blocked);
+public sealed record TalosProcsJson(int? Total, ulong Running, ulong Blocked);
 
-/// <summary>CPU の上位のプロセス。cpu は前の回からの割合(%。1 コアで 100)、rss はバイト</summary>
-internal sealed record TalosTopJson(
-    [property: JsonPropertyName("pid")] int Pid,
-    [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("cpu")] double? Cpu,
-    [property: JsonPropertyName("rss")] ulong Rss,
-    [property: JsonPropertyName("threads")] int Threads,
-    [property: JsonPropertyName("state")] string State);
+/// <summary>CPU の上位のプロセス。Cpu は前の回からの割合(%。1 コアで 100)、Rss はバイト</summary>
+public sealed record TalosTopJson(int Pid, string Name, double? Cpu, ulong Rss, int Threads, string State);
 
-/// <summary>サービス。health は ok・fail・unknown</summary>
-internal sealed record TalosServiceJson(
-    [property: JsonPropertyName("id")] string Id,
-    [property: JsonPropertyName("state")] string State,
-    [property: JsonPropertyName("health")] string Health,
-    [property: JsonPropertyName("message")] string? Message);
+/// <summary>サービス。Health は ok・fail・unknown</summary>
+public sealed record TalosServiceJson(string Id, string State, string Health, string? Message);
 
-internal sealed record TalosLog(
-    [property: JsonPropertyName("t")] string T,
-    [property: JsonPropertyName("source")] string Source,
-    [property: JsonPropertyName("lines")] string[] Lines,
-    [property: JsonPropertyName("reset")] bool? Reset);
-
-internal sealed record TalosError(
-    [property: JsonPropertyName("t")] string T,
-    [property: JsonPropertyName("reason")] string Reason,
-    [property: JsonPropertyName("detail")] string? Detail);
+/// <summary>読めなかった(Reason は短い英語、Detail は詳しい文)</summary>
+internal sealed record TalosError(string Reason, string? Detail);
 
 /// <summary>Talos の電源の操作。ブラウザが選べるのはこの 2 つだけ</summary>
 internal enum TalosPower { Shutdown, Reboot }
 
-/// <summary>電源の操作の結果。Reason は失敗の短い英語(画面が日本語にする)、Detail は Talos API か接続の失敗の文</summary>
+/// <summary>電源の操作の結果。Reason は失敗の短い英語、Detail は Talos API か接続の失敗の文、Message はバーに出す文(TalosText.Power。/api/talos が付ける)</summary>
 internal sealed record TalosPowerResult(
     [property: JsonPropertyName("ok")] bool Ok,
     [property: JsonPropertyName("reason")] string? Reason = null,
-    [property: JsonPropertyName("detail")] string? Detail = null);
+    [property: JsonPropertyName("detail")] string? Detail = null,
+    [property: JsonPropertyName("message")] string? Message = null);
 
 /// <summary>電源の操作を動かす。試験では偽物を渡す</summary>
 internal delegate Task<TalosPowerResult> TalosPowerRunner(TalosOptions talos, TalosPower action, CancellationToken ct);

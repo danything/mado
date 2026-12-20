@@ -46,7 +46,7 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.101
-      # obj/vendor(tsc・xterm.js・Blades CSS)はキャッシュせず、毎回取って integrity を確かめる(署名して配るものに入るので)
+      # obj/vendor(Bun・xterm.js・Blades CSS)はキャッシュせず、毎回取って integrity を確かめる(署名して配るものに入るので)
       - if: steps.version.outputs.release == 'true'
         uses: actions/cache@v6
         with:
@@ -56,7 +56,7 @@ jobs:
             ~/.wix
           key: release-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}-wix5.0.2
           restore-keys: release-${{ runner.os }}-
-      # server のビルドで画面も tsc で書き出して埋め込む
+      # server のビルドで画面も bun で束ねて縮めて埋め込む
       - if: steps.version.outputs.release == 'true'
         run: dotnet run --project tests/Mado.Tests.csproj
       - if: steps.version.outputs.release == 'true'

@@ -19,26 +19,20 @@ const pascal = (p) =>
     .split("-")
     .map((s) => s[0].toUpperCase() + s.slice(1))
     .join("");
-// oxc のリリースのファイル名 (web/web.targets の _HostTriple と _OxcArchive)
-const oxcAsset = (tool, p) => {
+// Bun のリリースのファイル名 (web/web.targets の _BunTarget)
+const bunAsset = (p) => {
   const [os, cpu] = p.split("-");
-  const arch = cpu === "x64" ? "x86_64" : "aarch64";
-  const sys = {
-    linux: "unknown-linux-gnu",
-    win32: "pc-windows-msvc",
-    darwin: "apple-darwin",
-  }[os];
-  return `${tool}-${arch}-${sys}.${os === "win32" ? "zip" : "tar.gz"}`;
+  return `bun-${os === "win32" ? "windows" : os}-${cpu === "x64" ? "x64" : "aarch64"}.zip`;
 };
 
 // name: 書き換えるプロパティ (platform 付きなら PLATFORMS の分だけ)、version: 版のプロパティ
 const FILES = {
   "web/web.targets": [
     {
-      name: "TypeScriptIntegrity",
+      name: "BunSha256",
       platforms: true,
-      version: "TypeScriptVersion",
-      npm: (p) => `@typescript/typescript-${p}`,
+      version: "BunVersion",
+      gh: (v, p) => ["oven-sh/bun", `bun-v${v}`, bunAsset(p)],
     },
     {
       name: "XtermIntegrity",
@@ -54,18 +48,6 @@ const FILES = {
       name: "BladesIntegrity",
       version: "BladesVersion",
       npm: () => "@sveti/blades",
-    },
-    {
-      name: "OxlintSha256",
-      platforms: true,
-      version: "OxlintVersion",
-      gh: (v, p) => ["oxc-project/oxc", `oxlint_v${v}`, oxcAsset("oxlint", p)],
-    },
-    {
-      name: "OxfmtSha256",
-      platforms: true,
-      version: "OxfmtVersion",
-      gh: (v, p) => ["oxc-project/oxc", `oxfmt_v${v}`, oxcAsset("oxfmt", p)],
     },
   ],
   "agent/libdatachannel.targets": [

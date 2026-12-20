@@ -26,9 +26,7 @@ internal sealed partial class MadoJson : JsonSerializerContext;
 [JsonSerializable(typeof(Pending))]
 [JsonSerializable(typeof(RelayToken))]
 [JsonSerializable(typeof(TalosHello))]
-[JsonSerializable(typeof(TalosStat))]
-[JsonSerializable(typeof(TalosLog))]
-[JsonSerializable(typeof(TalosError))]
+[JsonSerializable(typeof(string[][]))]
 [JsonSerializable(typeof(TalosPowerResult))]
 [JsonSerializable(typeof(OidcDiscovery))]
 [JsonSerializable(typeof(OidcToken))]
@@ -36,6 +34,11 @@ internal sealed partial class MadoJson : JsonSerializerContext;
 [JsonSerializable(typeof(JwtHeader))]
 [JsonSerializable(typeof(JwtClaims))]
 internal sealed partial class ApiJson : JsonSerializerContext;
+
+/// <summary>/ws/talos で送る値(Slices/Pages.cs の DashMessage)。名前は camelCase で、画面の data-text などのキーと同じ</summary>
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(Mado.Slices.DashMessage))]
+internal sealed partial class DashJson : JsonSerializerContext;
 
 internal sealed record SessionInfo(
     [property: JsonPropertyName("name")] string Name,

@@ -1,0 +1,142 @@
+@inherits RazorSlice<HomePage>
+@implements IUsesLayout<Layout, LayoutModel>
+@functions {
+    public LayoutModel LayoutModel => new(Model.Name is { } n ? $"{n} - mado" : "mado", Model.Type switch
+    {
+        "rdp" => "rdp.js",
+        "amt" => "amt.js",
+        _ => "home.js",
+    });
+}
+@{ var amt = Model.Type == "amt"; }
+<main id="home" data-version="@Model.Version" data-ws="@Model.Ws"@Markup.Attr("data-wt", Model.Wt)@Markup.Attr("data-stun", Model.Stun)
+     @Markup.Attr("data-target", Model.Name)@Markup.Attr("data-agent", Model.Agent ? "" : null) data-logins="@Model.Logins">
+  <div class="column">
+    <header class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="14" rx="2" />
+        <path d="M3 11h18M12 4v14M8 21h8" />
+      </svg>
+      <div>
+        <h1>mado</h1>
+        <p id="who">@Model.User でログイン中</p>
+      </div>
+    </header>
+    @* つなぐ先の一覧。RDP の PC・Intel AMT・Talos のダッシュボードが並ぶ。1 つだけなら出さない(/ はその先へ回す) *@
+    @if (Model.Targets.Length > 1)
+    {
+      <nav id="target-field" aria-label="つなぐ先">
+        @foreach (var t in Model.Targets)
+        {
+          <a class="target" href="@t.Href" aria-current="@(t.Current ? "page" : null)"><span class="name">@t.Name</span><span class="kind">@t.Kind</span></a>
+        }
+      </nav>
+    }
+    @if (Model.Type is not null)
+    {
+      @* 出すのはスクリプトが送るのを受けられるようになってから(login.ts) *@
+      <form id="login" hidden>
+        <label>
+          <input name="username" autocomplete="username" placeholder=" " required />
+          <span>@(amt ? "AMT のユーザー名" : "Windows のユーザー名")</span>
+        </label>
+        <label>
+          <input name="password" type="password" autocomplete="current-password" placeholder=" " required />
+          <span>@(amt ? "AMT のパスワード" : "パスワード")</span>
+        </label>
+        @* ユーザー名とパスワードの保存(saved-login.ts)。このブラウザの中だけに暗号化して置き、mado には送らない。
+           保存が使えないブラウザでは出さない。「保存を消去」は保存があるときだけ *@
+        <div id="save-field" hidden>
+          <label>
+            <input type="checkbox" name="save" />
+            パスワードをこの端末に保存する
+          </label>
+          <button type="button" class="secondary small" id="forget" hidden>保存を消去</button>
+        </div>
+        <p id="save-note" class="note" role="status"></p>
+        <button type="submit">@(amt ? "開く" : "接続")</button>
+        <p id="status" class="note" role="status"></p>
+      </form>
+    }
+    <footer>
+      <a href="/logout" id="logout">ログアウト</a> ·
+      <span id="version">mado @Model.Version</span>
+    </footer>
+  </div>
+</main>
+@if (Model.Type == "rdp")
+{
+  <nav id="toolbar" class="bar overlay" hidden>
+    <ul>
+      <li><strong id="current" class="live">@Model.Name</strong></li>
+    </ul>
+    <ul>
+      <li><button type="button" class="secondary" data-action="ctrl-alt-del">Ctrl+Alt+Del</button></li>
+      <li><button type="button" class="secondary" data-action="meta">Windows キー</button></li>
+      <li><button type="button" class="secondary" data-action="diag">診断</button></li>
+      <li><button type="button" class="secondary" data-action="fullscreen">全画面</button></li>
+      <li><button type="button" class="secondary" data-action="disconnect">切断</button></li>
+    </ul>
+  </nav>
+  @* 初めて接続する先、または証明書が前と違うときに出す(pages/rdp.ts の askCert) *@
+  <dialog id="cert" aria-labelledby="cert-title" aria-describedby="cert-lead">
+    <article>
+      <header>
+        <h2 id="cert-title"></h2>
+      </header>
+      <p id="cert-lead"></p>
+      <dl id="cert-info"></dl>
+      <footer>
+        <form method="dialog">
+          <button class="secondary" value="cancel">取消</button>
+          <button value="trust"></button>
+        </form>
+      </footer>
+    </article>
+  </dialog>
+  <div id="screen" class="idle"></div>
+  <pre id="diag" hidden></pre>
+}
+@if (amt)
+{
+  @* Intel AMT の画面(amt/view.ts)。SOL の端末が主で、操作は上の常に出ているバー *@
+  <section id="amt" hidden>
+    <nav class="bar overlay pinned" id="amt-bar" data-shown>
+      <ul>
+        <li><strong id="amt-name">@Model.Name</strong><span class="kind">AMT</span></li>
+        <li><span id="amt-state" data-on="false"></span></li>
+        <li><span id="amt-status" class="note" role="status"></span></li>
+      </ul>
+      <ul>
+        @* 電源の操作。いま使えるものだけ並べる。「電源オン」は 1 回押し、ほかは 2 回押しで確定する(amt/view.ts の pressPower) *@
+        <li id="amt-actions"></li>
+        @* IDE-R: 手元の ISO を CD-ROM として見せて、そこから起動させる。選ぶと確かめる窓が出る *@
+        <li>
+          <button type="button" class="secondary" id="ider-boot">ISO から起動</button>
+          <input type="file" id="ider-file" accept=".iso" hidden />
+        </li>
+        <li><button type="button" class="secondary" id="ider-stop" hidden>IDE-R を終了</button></li>
+        @* SOL・IDE-R の受け口(AMT_RedirectionService)が無効なときだけ出す *@
+        <li><button type="button" class="secondary" id="amt-enable-redirection" hidden>SOL・IDE-R を有効にする</button></li>
+        <li><button type="button" class="secondary" id="amt-sol" data-amt="sol">SOL に接続</button></li>
+        <li><button type="button" class="secondary" data-amt="close">閉じる</button></li>
+      </ul>
+    </nav>
+    <div id="sol" class="tty"></div>
+  </section>
+  @* 「ISO から起動」と「SOL・IDE-R を有効にする」の前に出す(amt/view.ts の ask) *@
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-lead">
+    <article>
+      <header>
+        <h2 id="confirm-title"></h2>
+      </header>
+      <p id="confirm-lead"></p>
+      <footer>
+        <form method="dialog">
+          <button class="secondary" value="cancel">取消</button>
+          <button value="ok"></button>
+        </form>
+      </footer>
+    </article>
+  </dialog>
+}

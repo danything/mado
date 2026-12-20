@@ -1,7 +1,7 @@
 // Intel AMT の画面。SOL の端末(xterm.js)が主で、電源(WS-Man)・IDE-R・リダイレクトの設定は上の常に出ているバー。
 // 開くとすぐ SOL につなぐ。バーは RDP と違って引っ込めない(SOL は画面を広く使う必要が薄く、状態をいつも見せたい)。
 // AMT のユーザー名とパスワードは、この画面ではメモリに置くだけで、mado への送信はしない(Digest の応答はブラウザが計算する)。
-// 保存は、つなぐ前の画面で「この端末に保存する」を選んだときだけ、ブラウザの中に暗号化して置く(saved-login.ts・app.ts)。mado には置かない。
+// 保存は、つなぐ前の画面で「この端末に保存する」を選んだときだけ、ブラウザの中に暗号化して置く(saved-login.ts・login.ts)。mado には置かない。
 
 import { WsStream } from "../rdp/stream.ts";
 import { gray, openTerminal, type Tty, type Xterm } from "../term.ts";

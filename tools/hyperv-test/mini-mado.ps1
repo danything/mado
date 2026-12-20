@@ -6,7 +6,7 @@ param([Parameter(Mandatory)][string]$Target, [int]$TargetPort = 3389, [int]$Port
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $web = Join-Path $repo 'server/obj/Debug/net11.0/web'
-if (-not (Test-Path (Join-Path $web 'index.html'))) { throw "$web が無い(先に dotnet build server)" }
+if (-not (Test-Path (Join-Path $web 'rdp.js'))) { throw "$web が無い(先に dotnet build server)" }
 
 # 中継は本物のコードを使う。internal なので、同じアセンブリに公開の入口を足す
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "mini-mado-$PID"
@@ -33,6 +33,49 @@ $files = @((Join-Path $tmp 'mini.cs')) + ('Der.cs', 'RdCleanPath.cs', 'Relay.cs'
 # サーバーの csproj と同じく、nullable の注釈を有効にしてコンパイルする
 Add-Type -Path $files -CompilerOptions "-nullable:enable"
 Remove-Item -Recurse -Force $tmp
+
+# 画面は mado では Slices/Home.cshtml が書く。ここでは RDP の先 1 つのページを同じ形で置く(ログインと一覧は無い)
+$page = [Text.Encoding]::UTF8.GetBytes(@"
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="color-scheme" content="light dark" />
+<title>vm - mini-mado</title>
+<link rel="stylesheet" href="/assets/vendor/blades.min.css" /><link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<main id="home" data-version="mini-mado" data-ws="ws://localhost:$Port/ws" data-target="mado-test" data-logins="[]">
+<div class="column">
+<header class="brand"><div><h1>mini-mado</h1><p id="who">$Target`:$TargetPort</p></div></header>
+<form id="login" hidden>
+<label><input name="username" autocomplete="username" placeholder=" " required /><span>Windows のユーザー名</span></label>
+<label><input name="password" type="password" autocomplete="current-password" placeholder=" " required /><span>パスワード</span></label>
+<div id="save-field" hidden><label><input type="checkbox" name="save" />パスワードをこの端末に保存する</label><button type="button" class="secondary small" id="forget" hidden>保存を消去</button></div>
+<p id="save-note" class="note" role="status"></p>
+<button type="submit">接続</button>
+<p id="status" class="note" role="status"></p>
+</form>
+<footer><a href="/logout" id="logout">ログアウト</a> · <span id="version">mini-mado</span></footer>
+</div>
+</main>
+<nav id="toolbar" class="bar overlay" hidden>
+<ul><li><strong id="current" class="live">mado-test</strong></li></ul>
+<ul>
+<li><button type="button" class="secondary" data-action="ctrl-alt-del">Ctrl+Alt+Del</button></li>
+<li><button type="button" class="secondary" data-action="meta">Windows キー</button></li>
+<li><button type="button" class="secondary" data-action="diag">診断</button></li>
+<li><button type="button" class="secondary" data-action="fullscreen">全画面</button></li>
+<li><button type="button" class="secondary" data-action="disconnect">切断</button></li>
+</ul>
+</nav>
+<dialog id="cert" aria-labelledby="cert-title" aria-describedby="cert-lead"><article><header><h2 id="cert-title"></h2></header><p id="cert-lead"></p><dl id="cert-info"></dl>
+<footer><form method="dialog"><button class="secondary" value="cancel">取消</button><button value="trust"></button></form></footer></article></dialog>
+<div id="screen" class="idle"></div>
+<pre id="diag" hidden></pre>
+<script type="module" src="/assets/rdp.js"></script>
+</body>
+</html>
+"@)
 
 $types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.mjs' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml'; '.woff2' = 'font/woff2' }
 $listener = [Net.HttpListener]::new()
@@ -65,8 +108,10 @@ while ($listener.IsListening) {
 			$body = [Text.Encoding]::UTF8.GetBytes('{"ok":true}')
 		} elseif ($path -eq '/api/token') {
 			$body = [Text.Encoding]::UTF8.GetBytes('{"token":"test"}')
-		} else {
-			$file = Join-Path $web ($(if ($path -eq '/') { 'index.html' } else { $path.TrimStart('/') }))
+		} elseif ($path -eq '/') {
+			$body = $page; $type = 'text/html; charset=utf-8'
+		} elseif ($path.StartsWith('/assets/')) {
+			$file = Join-Path $web $path.Substring('/assets/'.Length)
 			$full = [IO.Path]::GetFullPath($file)
 			if ($full.StartsWith([IO.Path]::GetFullPath($web)) -and (Test-Path $full -PathType Leaf)) {
 				$body = [IO.File]::ReadAllBytes($full)

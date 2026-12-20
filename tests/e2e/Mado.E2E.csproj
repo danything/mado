@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <WebTsConfig>$(MSBuildThisFileDirectory)../../tsconfig.json</WebTsConfig>
+    <WebBuildAll>true</WebBuildAll>
   </PropertyGroup>
   <Import Project="../../web/web.targets" />
   <Target Name="_WebOutDir">

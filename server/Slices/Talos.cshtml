@@ -1,0 +1,88 @@
+@inherits RazorSlice<TalosPage>
+@implements IUsesLayout<Layout, LayoutModel>
+@functions {
+    public LayoutModel LayoutModel => new($"{Model.Name} - mado", "talos.js");
+}
+@* Talos のダッシュボード。上の常に出ているバーは SOL と同じ形。
+   下の中身の値は mado が Talos API から読んで /ws/talos で送り(TalosRelay)、画面が data-text・data-set・data-meter と <template> の写しに入れる(pages/talos.ts) *@
+@{
+    var d = DashStat.Of(null, "loading");
+}
+<section id="talos" data-ws="@Model.Ws" data-target="@Model.Name">
+  <nav class="bar overlay pinned" id="talos-bar" data-shown>
+    <ul>
+      <li><strong id="talos-name">@Model.Name</strong><span class="kind">Talos</span></li>
+      <li><span id="talos-status" class="note" role="status"@Markup.Attr("data-kind", Model.Note?.Kind)>@Model.Note?.Text</span></li>
+    </ul>
+    <ul>
+      @* 電源の操作(シャットダウン・再起動)。2 回押しで確定する(two-press.ts) *@
+      <li id="talos-actions"></li>
+      @* mado が閉じたら出す *@
+      <li><button type="button" class="secondary" id="talos-reopen" hidden>もう一度開く</button></li>
+      <li><a href="/" role="button" class="secondary" id="talos-close">閉じる</a></li>
+    </ul>
+  </nav>
+  @* 強弱は順位: ホスト名、CPU とメモリ、サービス、プロセス、ログの順 *@
+  <div id="talos-dash">
+    @* display: contents なので、中の段は #talos-dash の段として並ぶ。読めない間(stale)と読む前(loading)は薄くする(style.css) *@
+    <div id="talos-stat" data-state="@d.State" data-set="data-state:state">
+      <header class="talos-head">
+        <h2 id="talos-host" data-text="host">@d.Host</h2>
+        <p><span id="talos-version" data-text="version">@d.Version</span><span id="talos-uptime" data-text="uptime">@d.Uptime</span></p>
+      </header>
+      <div class="talos-meters">
+        <div class="meter" id="talos-cpu">
+          <span class="label">CPU</span><strong class="value" data-text="cpu">@d.Cpu</strong>
+          <span class="track"><span class="fill" data-meter="cpuFill"></span></span>
+          <span class="sub" data-text="cpuSub">@d.CpuSub</span>
+        </div>
+        <div class="meter" id="talos-mem">
+          <span class="label">メモリ</span><strong class="value" data-text="mem">@d.Mem</strong>
+          <span class="track"><span class="fill" data-meter="memFill"></span></span>
+          <span class="sub" data-text="memSub">@d.MemSub</span>
+        </div>
+        <dl class="talos-facts">
+          <dt>負荷(1・5・15 分)</dt>
+          <dd id="talos-load" data-text="load">@d.Load</dd>
+          <dt>プロセス</dt>
+          <dd id="talos-procs" data-text="procs">@d.Procs</dd>
+        </dl>
+      </div>
+      <p id="talos-errors" class="note" data-kind="warn" data-text="errors">@d.Errors</p>
+      <div class="talos-lists">
+        <section aria-labelledby="talos-services-title">
+          <h3 id="talos-services-title">サービス</h3>
+          <ul id="talos-services" data-list="services">
+            <template><li data-set="data-health:health"><span class="id" data-text="id"></span><span class="state" data-text="state"></span><span class="message" data-text="message"></span></li></template>
+          </ul>
+        </section>
+        <section aria-labelledby="talos-top-title">
+          <h3 id="talos-top-title">プロセス(CPU の多い順)</h3>
+          <table id="talos-top">
+            <thead>
+              <tr>
+                <th scope="col">名前</th>
+                <th scope="col" class="num">PID</th>
+                <th scope="col" class="num">CPU</th>
+                <th scope="col" class="num">メモリ</th>
+              </tr>
+            </thead>
+            <tbody data-list="top">
+              <template><tr><td data-text="name"></td><td class="num" data-text="pid"></td><td class="num" data-text="cpu"></td><td class="num" data-text="mem"></td></tr></template>
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </div>
+    <div class="talos-logs">
+      <section aria-labelledby="talos-log-kernel-title">
+        <h3 id="talos-log-kernel-title">カーネル</h3>
+        <pre id="talos-log-kernel" tabindex="0"></pre>
+      </section>
+      <section aria-labelledby="talos-log-machined-title">
+        <h3 id="talos-log-machined-title">machined</h3>
+        <pre id="talos-log-machined" tabindex="0"></pre>
+      </section>
+    </div>
+  </div>
+</section>
