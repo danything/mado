@@ -127,7 +127,7 @@ public class AmtTests
             $"IDE-R の読み出しに答えた ({stats}、{r.GetProperty("ider").GetProperty("reason")})");
         checks.Check(r.GetProperty("boot").TryGetProperty("result", out var br) && br.GetInt32() == 0, $"IDE-R から起動の設定と電源の操作 ({S("boot")})");
         // 8. Talos のダッシュボード: /ws/talos は talos の先のトークンだけを受ける。
-        // mado が偽の Talos API(FakeTalos.cs)を mTLS で読み、ホスト名とサービスの入った中身と、カーネルと machined のログを HTML で流す
+        // mado が偽の Talos API(FakeTalos.cs)を mTLS で読み、ホスト名とサービスの入った中身と、カーネルと machined のログを JSON の値で流す
         checks.Check(S("dashTalos") == $"{FakeTalos.Hostname}/14", $"Talos の先のトークンで Talos API を読んで流す ({S("dashTalos")})");
         checks.Check(S("dashAmt") == "token rejected", $"AMT の先のトークンではダッシュボードを動かさない ({S("dashAmt")})");
 
@@ -223,18 +223,16 @@ public class AmtTests
             out.ider = { stats: ider.stats, reason };
             out.boot = await amt.bootFromIder();
           }
-          // mado が書いた HTML の切れ端を受ける(pages/talos.ts と同じく、一番外の要素の id で見分ける)
+          // mado が送る値(server/Slices/Pages.cs の DashMessage)を受ける
           const dash = async (target) => {
             const ws = new WebSocket(`${session.ws}/talos`);
             const seen = { stat: "", kernel: false, machined: false };
-            const doc = (html) => new DOMParser().parseFromString(html, "text/html").body.firstElementChild;
             const got = new Promise((resolve) => {
               ws.addEventListener("message", (e) => {
-                const el = doc(e.data);
-                if (el?.id === "talos-stat" && el.dataset.state === "live")
-                  seen.stat = `${el.querySelector("#talos-host").textContent}/${el.querySelectorAll("#talos-services li").length}`;
-                if (el?.id === "talos-log-kernel") seen.kernel = true;
-                if (el?.id === "talos-log-machined") seen.machined = true;
+                const m = JSON.parse(e.data);
+                if (m.stat?.state === "live") seen.stat = `${m.stat.host}/${m.stat.services.length}`;
+                if (m.log?.source === "kernel") seen.kernel = true;
+                if (m.log?.source === "machined") seen.machined = true;
                 if (seen.stat && seen.kernel && seen.machined) resolve(seen.stat);
               });
               ws.addEventListener("close", (e) => resolve(e.reason));
@@ -653,7 +651,7 @@ public class AmtTests
         await WaitSave(page, new { @checked = true, forget = true, password = Password });
 
         // Talos のダッシュボード: 一覧の先を押すと、そのページ(/talos/<名前>)が画面いっぱいのダッシュボード。欄も「開く」も無く、すぐ /ws/talos につなぐ。
-        // mado が偽の Talos API(FakeTalos.cs)を読み、ホスト名・サービス・ログを HTML にして送ってくる
+        // mado が偽の Talos API(FakeTalos.cs)を読み、ホスト名・サービス・ログの値を送り、画面がページに入れる
         var talosSockets = 0;
         page.WebSocket += (_, ws) =>
         {

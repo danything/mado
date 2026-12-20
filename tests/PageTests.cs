@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text;
 using Mado.Slices;
 
@@ -96,7 +98,7 @@ public class PageTests
         Assert.Contains("""<section id="talos" data-ws="wss://md.example.com/ws" data-target="z440-talos">""", html);
         Assert.Contains("""<span id="talos-status" class="note" role="status" data-kind="warn">Talos の証明書はあと 3 日""", html);
         Assert.Contains("""<a href="/" role="button" class="secondary" id="talos-close">閉じる</a>""", html);
-        Assert.Contains("""<div id="talos-stat" data-state="loading">""", html);
+        Assert.Contains("""<div id="talos-stat" data-state="loading" data-set="data-state:state">""", html);
         Assert.Contains("""<pre id="talos-log-kernel" tabindex="0"></pre>""", html);
         Assert.Contains("""src="/assets/talos.js""", html);
         // 知らせが無ければ印も付けない(頭のアイコンが出る)
@@ -111,52 +113,57 @@ public class PageTests
         ["processes: unreachable"]);
 
     [TestMethod]
-    public async Task ダッシュボードの中身()
+    public void ダッシュボードの値()
     {
-        var view = new DashStatView(Stat, "live", 5, null);
-        var html = await Markup.Render(DashStat.Create(view));
-        Assert.Contains("""<div id="talos-stat" data-state="live">""", html);
-        Assert.Contains("""<h2 id="talos-host">z440</h2>""", html);
-        Assert.Contains("""<span id="talos-version">Talos v1.15.0</span><span id="talos-uptime">稼働 3 日 4 時間</span>""", html);
-        Assert.Contains("""<strong class="value">12.3%</strong>""", html);
-        Assert.Contains("8 コア・ユーザー 10.0%・システム 2.0%・I/O 待ち 0.3%", html);
-        Assert.Contains("""<strong class="value">8.0 GiB / 32.0 GiB</strong>""", html);
-        Assert.Contains("空き 24.0 GiB・キャッシュ 4.0 GiB", html);
-        // メーターは前に送った値から今の値へ(前が無ければ 0 から)
-        Assert.Contains("""style="--from: 0.05; --to: 0.123""", html);
-        Assert.Contains("""style="--from: 0; --to: 0.25""", html);
-        Assert.Contains("<dd id=\"talos-load\">0.50  0.25  0.10</dd>", html);
-        Assert.Contains("<dd id=\"talos-procs\">120(実行中 2)</dd>", html);
-        Assert.Contains("読めなかったもの: processes: unreachable", html);
+        var d = DashStat.Of(Stat, "live");
+        Assert.AreEqual("live", d.State);
+        Assert.AreEqual("z440", d.Host);
+        Assert.AreEqual("Talos v1.15.0", d.Version);
+        Assert.AreEqual("稼働 3 日 4 時間", d.Uptime);
+        Assert.AreEqual("12.3%", d.Cpu);
+        Assert.AreEqual("8 コア・ユーザー 10.0%・システム 2.0%・I/O 待ち 0.3%", d.CpuSub);
+        Assert.AreEqual("8.0 GiB / 32.0 GiB", d.Mem);
+        Assert.AreEqual("空き 24.0 GiB・キャッシュ 4.0 GiB", d.MemSub);
+        // メーターの線の長さ(0〜1)
+        Assert.AreEqual(0.123, d.CpuFill);
+        Assert.AreEqual(0.25, d.MemFill);
+        Assert.AreEqual("0.50  0.25  0.10", d.Load);
+        Assert.AreEqual("120(実行中 2)", d.Procs);
+        Assert.AreEqual("読めなかったもの: processes: unreachable", d.Errors);
         // 困っているサービスが上、あとは名前の順
-        var ids = System.Text.RegularExpressions.Regex.Matches(html, "<span class=\"id\">([^<]+)</span>").Select(m => m.Groups[1].Value);
-        Assert.AreSequenceEqual(["etcd", "udevd", "apid", "cri", "kubelet"], ids);
-        Assert.Contains("""<li data-health="trouble"><span class="id">etcd</span><span class="state">Running</span><span class="message">&lt;i&gt;down&lt;/i&gt;</span></li>""", html);
-        Assert.Contains("""<li data-health="ok"><span class="id">apid</span>""", html);
-        Assert.Contains("""<tr><td>&lt;script&gt;</td><td class="num">2</td><td class="num">—</td><td class="num">512 MiB</td></tr>""", html);
+        Assert.AreSequenceEqual(["etcd", "udevd", "apid", "cri", "kubelet"], d.Services.Select(s => s.Id));
+        Assert.AreEqual(new DashService("etcd", "Running", "<i>down</i>", "trouble"), d.Services[0]);
+        Assert.AreEqual("ok", d.Services[2].Health);
+        Assert.AreEqual(new DashTop("<script>", "2", "—", "512 MiB"), d.Top[1]);
     }
 
     [TestMethod]
-    public async Task 読む前と読めない間()
+    public void 読む前と送る形()
     {
-        var loading = await Markup.Render(DashStat.Create(new DashStatView(null, "loading")));
-        Assert.Contains("""<h2 id="talos-host"></h2>""", loading);
-        Assert.Contains("""<strong class="value">—</strong>""", loading);
-        Assert.Contains("""<p id="talos-errors" class="note" data-kind="warn"></p>""", loading);
-        // 読めない間は最後の値のまま薄くし、メーターは動かさない
-        var view = new DashStatView(Stat, "live");
-        var stale = await Markup.Render(DashStat.Create(new DashStatView(Stat, "stale", view.Cpu, view.Mem)));
-        Assert.Contains("""data-state="stale""", stale);
-        Assert.Contains("""style="--from: 0.123; --to: 0.123""", stale);
+        var loading = DashStat.Of(null, "loading");
+        Assert.AreEqual("", loading.Host);
+        Assert.AreEqual("—", loading.Cpu);
+        Assert.AreEqual("", loading.Errors);
+        Assert.AreEqual(0, loading.CpuFill);
+        Assert.IsEmpty(loading.Services);
+        // 名前は画面の data-text などのキーと同じ camelCase。無いものは送らない。字は JSON の字のまま(画面は textContent に入れる)
+        var json = JsonSerializer.Serialize(new DashMessage(Note: new("届きません <x>", "error")), DashJson.Default.DashMessage);
+        Assert.AreEqual("届きません <x>", JsonNode.Parse(json)!["note"]!["text"]!.GetValue<string>());
+        Assert.DoesNotContain("stat", json);
+        var stat = JsonNode.Parse(JsonSerializer.Serialize(new DashMessage(Stat: DashStat.Of(Stat, "live")), DashJson.Default.DashMessage))!["stat"]!;
+        Assert.AreEqual(0.123, stat["cpuFill"]!.GetValue<double>());
+        Assert.AreEqual("trouble", stat["services"]![0]!["health"]!.GetValue<string>());
     }
 
     [TestMethod]
-    public async Task ログとバーの文()
+    public async Task Talos_のページは値を入れる所を持つ()
     {
-        Assert.AreEqual("""<pre id="talos-log-machined" data-append><span>a &amp; b</span><span>c</span></pre>""",
-            (await Markup.Render(DashLog.Create(new DashLogView("machined", ["a & b", "c"], false)))).Trim());
-        Assert.AreEqual("""<p id="talos-status" data-note data-kind="error">届きません &lt;x&gt;</p>""",
-            (await Markup.Render(DashNote.Create(new TalosNote("届きません <x>", "error")))).Trim());
+        var html = await Markup.Render(Mado.Slices.Talos.Create(new TalosPage("z", "ws://x/ws", null)));
+        Assert.Contains("""<h2 id="talos-host" data-text="host"></h2>""", html);
+        Assert.Contains("""<span class="fill" data-meter="cpuFill"></span>""", html);
+        Assert.Contains("""<ul id="talos-services" data-list="services">""", html);
+        Assert.Contains("""<template><li data-set="data-health:health"><span class="id" data-text="id"></span>""", html);
+        Assert.Contains("""<tbody data-list="top">""", html);
     }
 
     [TestMethod]

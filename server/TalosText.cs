@@ -3,7 +3,7 @@ using Mado.Slices;
 
 namespace Mado;
 
-/// <summary>Talos のダッシュボードの文と数の書き方、並べ方(画面は mado が書く。Slices/DashStat.cshtml)</summary>
+/// <summary>Talos のダッシュボードの文と数の書き方、並べ方(文は mado が書いて /ws/talos で送る。Slices/Pages.cs の DashStat.Of)</summary>
 internal static class TalosText
 {
     /// <summary>talosconfig の期限がこの日数を切ったら、バーで知らせる</summary>

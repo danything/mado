@@ -1,12 +1,12 @@
 # Talos のダッシュボード
 
 Talos のノードを、つなぐ先の一覧に `"type": "talos"` の先として並べ、ノードの様子(ダッシュボード)を開ける。
-mado が Talos API(gRPC、50000 番、mTLS)を直接読み、ダッシュボードの HTML を書いて WebSocket で送る。画面はそれを id で差し替えるだけ(`talosctl` は使わない)。
+mado が Talos API(gRPC、50000 番、mTLS)を直接読み、ダッシュボードの値(文は書いたもの)を WebSocket で送る。画面はそれを mado が書いたページの決まった所に入れるだけ(`talosctl` は使わない)。
 SOL ではカーネルの文字しか見えないが、ダッシュボードなら CPU・メモリ・サービス・プロセス・ログが見られる。
 鍵(talosconfig)は mado の側に置くので、AMT と違って画面で入れるものは無い。
 
 ```
-ブラウザ ──wss /ws/talos(HTML の切れ端を受け取るだけ)──> mado ──Talos API(gRPC over HTTP/2、mTLS、os:operator)──> ノード:50000
+ブラウザ ──wss /ws/talos(値を JSON で受け取るだけ)──> mado ──Talos API(gRPC over HTTP/2、mTLS、os:operator)──> ノード:50000
 ```
 
 ## 設定
@@ -57,7 +57,7 @@ v0.13 では AMT の先の中に `"talos": { … }` を書いていた。今の 
 
 - `/ws/talos` の WebSocket。`/ws/amt` と同じく、Origin とログイン(Cookie)を確かめ、最初のテキストのメッセージ `{"token": "…"}` の `token` が `/api/token` の使い捨てのトークン(60 秒、1 度だけ、同じログインのもの)のときだけ続ける。
   トークンの中の先が talos の先のときだけ読む(RDP や AMT の先のトークンでは読まない)。ブラウザはこのほかに何も送れず、読む先と鍵は mado.json だけで決まる
-- mado が流すのは HTML の切れ端(`server/Slices/` の `DashStat`・`DashLog`・`DashNote`): 中身(2 秒ごと。メーターは前の値と今の値を `--from`・`--to` で渡し、CSS の animation で動かす)、ログの行(100 ms ごとにまとめる。`data-append`、つなぎ直したら `data-reset`)、バーの文(読めない理由・期限の知らせ・閉じる理由)。画面(`web/pages/talos.ts`)は一番外の要素の id で差し替えるだけで、文も数の書き方も mado が決める(`server/TalosText.cs`)
+- mado が流すのは値だけの JSON(`server/Slices/Pages.cs` の `DashMessage`)で、`stat`・`log`・`note` のどれか 1 つが入る: 中身(2 秒ごと)、ログの行(100 ms ごとにまとめる。つなぎ直したら `reset`)、バーの文(読めない理由・期限の知らせ・閉じる理由)。文も数の書き方も mado が決める(`server/TalosText.cs`)。画面(`web/pages/talos.ts`)は HTML を読まず、`Talos.cshtml` の `data-text`(字)・`data-set`(属性)・`data-meter`(メーターの線。前の長さから CSS の animation で動く)と、`data-list` の `<template>` の写しに値を入れるだけ
 - 読むのは MachineService の `Version`・`Hostname`・`Memory`・`SystemStat`・`LoadAvg`・`Processes`・`ServiceList`(2 秒ごと、同じ HTTP/2 の接続に並べて)と、`Dmesg`(follow)・`Logs`(machined、follow、200 行遡る)。`talosctl dashboard` の Summary と Monitor にあたる。ネットワークの設定を変える画面は無い
 - 同時に開くのは 4 つまで。開いている間は接続として数え、その間は自動更新しない
 - 電源の操作は `POST /api/talos/<名前>/shutdown` と `/reboot`。WS-Man の中継と同じく、Origin(別のサイトのページからの POST を受けない)とログイン(Cookie)を確かめ、talos の先だけを受ける。操作の名前はこの 2 つのほかは 404。
@@ -112,11 +112,11 @@ talosconfig は Windows の DPAPI で保護した形(`talosconfig.dpapi`)で `C:
 
 - `dotnet run --project tests/Mado.Tests.csproj`
   - `tests/TalosTests.cs`: 設定の読み込みと間違い(古い `talosctl` は知らせるだけ)、証明書の期限(使う context の crt)、ダッシュボードの中身(CPU とプロセスの割合は前の回との差、一部だけ読めないとき・全部読めないとき)、ログの行の切り方、失敗の理由、
-    `/ws/talos` の中継(偽の Talos API で、トークンと先の種類、中身とログの HTML が流れること、読めない間の理由と薄くすること、閉じたら止まること、同時の数)、電源の操作(Shutdown / Reboot を頼む、PermissionDenied の理由)。Windows では DPAPI も
+    `/ws/talos` の中継(偽の Talos API で、トークンと先の種類、中身とログの値が流れること(Talos から来た字はそのまま字として)、読めない間の理由と薄くすること、閉じたら止まること、同時の数)、電源の操作(Shutdown / Reboot を頼む、PermissionDenied の理由)。Windows では DPAPI も
   - `tests/TalosApiTests.cs`: 使う番号が `server/talos/proto/` と同じこと、手で書いたバイトを読めること、偽の gRPC のサーバー(Kestrel の HTTP/2)と話して返事を型にすること・ログの流れ・`grpc-status` の失敗・届かないとき、
     mTLS(Kestrel の https を相手に、Linux は OpenSSL、Windows は SslStream で。知らない CA とアドレスの違う証明書にはつながない)、Linux では openssl のコマンドで作った Ed25519 の鍵で OpenSSL どうしの mTLS(20 万バイトを同時に読み書き)、talosconfig から鍵を読むこと
-  - `tests/PageTests.cs`: ページと切れ端の HTML(名前は HTML として読ませない)、閉じた理由と読めない理由の文、期限の知らせ、電源の操作の結果の文、数の書き方、サービスの並べ方
+  - `tests/PageTests.cs`: ページの HTML(名前は HTML として読ませない)、ダッシュボードの値の書き方、閉じた理由と読めない理由の文、期限の知らせ、電源の操作の結果の文、数の書き方、サービスの並べ方
 - e2e(`tests/e2e/AmtTests.cs`、[amt.md](amt.md#試験)): Linux のコンテナの mado に talos の先を並べ、試験の側が偽の Talos API(Kestrel の https と HTTP/2、ECDSA P-384 の鍵、クライアント証明書を確かめる)を立てる。
-  `Api` は `/ws/talos` が talos の先のトークンだけを受け、mado が OpenSSL の mTLS で偽の Talos API を読んで中身とログを HTML で流すこと、`Ui` は headless の Chromium で一覧から talos の先のページに移り(欄もボタンも無く、すぐ開く)、ダッシュボードにホスト名・サービス(困っているものが上)・CPU・ログが出ること、鍵の無い先(`z440-talos-nokey`)では閉じた理由と「もう一度開く」(焦点、Enter で開き直す)が出ることを確かめる。
+  `Api` は `/ws/talos` が talos の先のトークンだけを受け、mado が OpenSSL の mTLS で偽の Talos API を読んで中身とログを JSON で流すこと、`Ui` は headless の Chromium で一覧から talos の先のページに移り(欄もボタンも無く、すぐ開く)、ダッシュボードにホスト名・サービス(困っているものが上)・CPU・ログが出ること、鍵の無い先(`z440-talos-nokey`)では閉じた理由と「もう一度開く」(焦点、Enter で開き直す)が出ることを確かめる。
   電源の操作は、`Api` が API の確かめ(Origin・ログイン・先の種類・操作の名前)と偽の Talos API が Reboot を受けることを、`Ui` がバーの 2 回押し(1 回目で文が変わり赤い字、3 秒で戻る、キーボードで 2 回押すと `POST /api/talos/<名前>/reboot` を 1 度だけ送り、結果がバーに出る)を見る
 - 本物のノードには、この版ではつないで確かめていない(手元から 10.0.0.2:50000 に届かず、鍵も手元に無いため)。gitops で入れ替えたあとに確かめる

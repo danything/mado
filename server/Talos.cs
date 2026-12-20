@@ -8,7 +8,6 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Mado.Slices;
-using RazorSlices;
 
 namespace Mado;
 
@@ -370,7 +369,7 @@ internal sealed class TalosLines
 ///
 /// 1. 最初にテキストで {"token": "..."} を送る。token は /api/token の使い捨てのもの。
 ///    トークンの中の先が Talos の先(mado.json の type が talos)のときだけ続ける
-/// 2. mado が Talos API(mTLS、talosconfig の鍵)を読み、画面の HTML(Slices/Dash*.cshtml)をテキストで流す。
+/// 2. mado が Talos API(mTLS、talosconfig の鍵)を読み、値(Slices/Pages.cs の DashMessage)を JSON のテキストで流す。
 ///    画面は同じ id の要素と差し替えるだけ(pages/talos.ts)。ブラウザからは何も足せない(読むだけ)
 ///    - #talos-stat: 2 秒ごとの中身。読めない間(ノードが止まっているなど)は最後の中身を薄くして送り、5 秒ごとに読み直す
 ///    - #talos-log-kernel・#talos-log-machined: ログの行(足す。data-reset はつなぎ直したので前の行を消す)
@@ -475,6 +474,8 @@ internal static class TalosRelay
         }
     }
 
+    static string Json(DashMessage m) => JsonSerializer.Serialize(m, DashJson.Default.DashMessage);
+
     /// <summary>読んだものを流す。ブラウザが閉じたら(か、大きすぎるメッセージ)全部止める</summary>
     static async Task Pump(WebSocket ws, ITalosMachine machine, byte[] buf, TimeSpan interval, Func<TalosNote?> expiry, Action<string> log, CancellationToken ct)
     {
@@ -482,17 +483,16 @@ internal static class TalosRelay
         var token = stop.Token;
         // 送るのは 1 本のタスクだけ(WebSocket は同時に送れない)。遅いブラウザには作る側が待つ
         var outbox = Channel.CreateBounded<string>(new BoundedChannelOptions(256) { SingleReader = true });
-        async Task Send(RazorSlice part) => await outbox.Writer.WriteAsync(await Markup.Render(part), token);
+        Task Send(DashMessage m) => outbox.Writer.WriteAsync(Json(m), token).AsTask();
         var sender = Task.Run(async () =>
         {
-            await foreach (var html in outbox.Reader.ReadAllAsync(token))
-                await ws.SendAsync(Encoding.UTF8.GetBytes(html), WebSocketMessageType.Text, true, token);
+            await foreach (var json in outbox.Reader.ReadAllAsync(token))
+                await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, token);
         }, CancellationToken.None);
         var poll = Task.Run(async () =>
         {
             var dash = new TalosDashboard();
             TalosStat? last = null;
-            double? cpu = null, mem = null;
             // live になったか(バーの文を期限の知らせに戻す)、読めない理由の文(同じ文を 5 秒ごとに送り直さない)
             var live = false;
             string? error = null;
@@ -505,19 +505,18 @@ internal static class TalosRelay
                     if (text != error)
                     {
                         log($"talos: {e.Reason}{(e.Detail is null ? "" : $" ({e.Detail})")}");
-                        await Send(DashNote.Create(new TalosNote(text, "error")));
+                        await Send(new(Note: new(text, "error")));
                     }
-                    // 最後に読めた値を薄く残す(メーターは動かさない)
-                    if (live || error is null) await Send(DashStat.Create(new DashStatView(last, "stale", cpu, mem)));
+                    // 最後に読めた値を薄く残す
+                    if (live || error is null) await Send(new(Stat: DashStat.Of(last, "stale")));
                     (live, error) = (false, text);
                     await Task.Delay(Retry, token);
                     continue;
                 }
                 var stat = (TalosStat)r;
-                if (!live) await Send(DashNote.Create(expiry() ?? new TalosNote("")));
-                var view = new DashStatView(stat, "live", cpu, mem);
-                await Send(DashStat.Create(view));
-                (last, cpu, mem, live, error) = (stat, view.Cpu, view.Mem, true, null);
+                if (!live) await Send(new(Note: expiry() ?? new TalosNote("")));
+                await Send(new(Stat: DashStat.Of(stat, "live")));
+                (last, live, error) = (stat, true, null);
                 await Task.Delay(interval, token);
             }
         }, CancellationToken.None);
@@ -543,7 +542,7 @@ internal static class TalosRelay
     /// <summary>
     /// ログを流し続ける。届いた行は LogFlush の間まとめてから送る。切れたら 5 秒あとにつなぎ直し、前の行を消させる(Dmesg は今ある分を全部送り直すため)
     /// </summary>
-    static async Task Logs(string source, Func<CancellationToken, IAsyncEnumerable<byte[]>> open, bool whole, Func<RazorSlice, Task> send, CancellationToken ct)
+    static async Task Logs(string source, Func<CancellationToken, IAsyncEnumerable<byte[]>> open, bool whole, Func<DashMessage, Task> send, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -577,7 +576,7 @@ internal static class TalosRelay
                     if (batch.Count > LogLines) batch.Dequeue();
                 }
                 // 画面に残すより多ければ、前の行は要らない
-                await send(DashLog.Create(new DashLogView(source, [.. batch], reset || batch.Count == LogLines)));
+                await send(new(Log: new(source, [.. batch], reset || batch.Count == LogLines)));
                 reset = false;
             }
             await read;
@@ -627,7 +626,7 @@ internal static class TalosRelay
         try
         {
             if (ws.State == WebSocketState.Open)
-                await ws.SendAsync(Encoding.UTF8.GetBytes(await Markup.Render(DashNote.Create(new TalosNote(TalosText.Closed(reason), "error")))),
+                await ws.SendAsync(Encoding.UTF8.GetBytes(Json(new(Note: new(TalosText.Closed(reason), "error")))),
                     WebSocketMessageType.Text, true, CancellationToken.None);
         }
         catch (Exception e) when (e is IOException or WebSocketException or ObjectDisposedException) { }

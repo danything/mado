@@ -1,7 +1,8 @@
 // Talos のダッシュボード(/talos/<名前>)。mado が Talos API(mTLS、talosconfig は mado の側)を読み、
-// 画面の HTML を /ws/talos で送ってくる(server/Talos.cs の TalosRelay)。ここは同じ id の要素と差し替えるだけ。
+// 値(文は書いたもの)を /ws/talos で送ってくる(server/Talos.cs の TalosRelay)。ここはページの決まった所に入れるだけ(bind)。
 // 送るのは最初の使い捨てのトークンだけ(読む先と鍵は mado.json で決まる)。電源の操作はバーのボタン(2 回押しで確定)
 
+import { bind, type Values } from "../bind.ts";
 import { $, describe, newToken, toLogin } from "../page.ts";
 import { TwoPress } from "../two-press.ts";
 
@@ -91,24 +92,32 @@ async function changePower(action: PowerAction): Promise<void> {
   }
 }
 
-/** mado が書いた HTML を、同じ id の要素と差し替える。data-note はバーの文、data-append はログの行を足す */
-function swap(html: string): void {
-  const t = document.createElement("template");
-  t.innerHTML = html;
-  for (const el of [...t.content.children] as HTMLElement[]) {
-    const old = document.getElementById(el.id);
-    if (!old) continue;
-    if (el.hasAttribute("data-note")) {
-      if (!powerAccepted) note(el.textContent ?? "", el.dataset.kind);
-    } else if (el.hasAttribute("data-append")) {
-      // いちばん下を見ていたら、下に付いていく
-      const atBottom = old.scrollHeight - old.scrollTop - old.clientHeight < 24;
-      if (el.hasAttribute("data-reset")) old.replaceChildren();
-      old.append(...el.children);
-      while (old.childElementCount > LOG_LINES) old.firstElementChild?.remove();
-      if (atBottom) old.scrollTop = old.scrollHeight;
-    } else old.replaceWith(el);
+/** /ws/talos で来るもの(server/Slices/Pages.cs の DashMessage)。どれか 1 つが入る */
+type DashMessage = {
+  note?: { text: string; kind?: string };
+  stat?: Values;
+  log?: { source: string; lines: string[]; reset: boolean };
+};
+
+/** ログの行を足す。いちばん下を見ていたら、下に付いていく */
+function append(log: NonNullable<DashMessage["log"]>): void {
+  const pre = document.getElementById(`talos-log-${log.source}`);
+  if (!pre) return;
+  const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+  if (log.reset) pre.replaceChildren();
+  for (const line of log.lines) {
+    const s = document.createElement("span");
+    s.textContent = line;
+    pre.append(s);
   }
+  while (pre.childElementCount > LOG_LINES) pre.firstElementChild?.remove();
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function receive(m: DashMessage): void {
+  if (m.note && !powerAccepted) note(m.note.text, m.note.kind);
+  if (m.stat) bind($<HTMLElement>("#talos-stat"), m.stat);
+  if (m.log) append(m.log);
 }
 
 /**
@@ -138,7 +147,7 @@ try {
   });
   ws.send(JSON.stringify({ token }));
   ws.addEventListener("message", (e) => {
-    if (typeof e.data === "string") swap(e.data);
+    if (typeof e.data === "string") receive(JSON.parse(e.data) as DashMessage);
   });
   ws.addEventListener("close", (e) => {
     // 始められなかったときは、mado が閉じる前に理由の文を送ってくる

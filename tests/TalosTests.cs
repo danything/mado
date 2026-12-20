@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -293,15 +294,15 @@ public class TalosTests
         }
     }
 
-    /// <summary>一番外の要素の id がその値のメッセージ(mado が書いた HTML)が来るまで読む</summary>
-    static async Task<string> NextOf(WebSocket ws, string id)
+    /// <summary>その種類(note・stat・log)の値が入ったメッセージが来るまで読む。log は source も合うもの</summary>
+    static async Task<JsonNode> NextOf(WebSocket ws, string kind, string? source = null)
     {
         for (var i = 0; ; i++)
         {
             var (text, reason) = await Next(ws);
             if (text is null) throw new InvalidOperationException($"閉じた: {reason}");
-            if (i > 500) throw new TimeoutException($"{id} が来ない");
-            if (text.StartsWith('<') && text[..text.IndexOf('>')].Contains($" id=\"{id}\"")) return text;
+            if (i > 500) throw new TimeoutException($"{kind} が来ない");
+            if (JsonNode.Parse(text)?[kind] is { } v && (source is null || (string?)v["source"] == source)) return v;
         }
     }
 
@@ -329,26 +330,27 @@ public class TalosTests
 
         await SendText(client, """{"token":"tok"}""");
         // 読めたら、バーの文を期限の知らせ(この talosconfig は読めないので空)にしてから中身
-        Assert.AreEqual("""<p id="talos-status" data-note></p>""", (await NextOf(client, "talos-status")).Trim());
-        var stat = await NextOf(client, "talos-stat");
-        Assert.Contains("""data-state="live""", stat);
-        Assert.Contains("""<h2 id="talos-host">z440</h2>""", stat);
+        Assert.AreEqual("""{"text":""}""", (await NextOf(client, "note")).ToJsonString());
+        var stat = await NextOf(client, "stat");
+        Assert.AreEqual("live", (string?)stat["state"]);
+        Assert.AreEqual("z440", (string?)stat["host"]);
         Assert.AreEqual("tok", seen);
         Assert.AreEqual(Opts, opened);
-        // CPU が進めば、次の回から割合が入り、メーターの線は前の値から動く
+        // CPU が進めば、次の回から割合とメーターの線の長さが入る
         m.Cpu = new(200, 0, 100, 1600, 100, 0, 0, 0);
-        var again = await NextOf(client, "talos-stat");
-        for (var i = 0; i < 5 && again.Contains("<strong class=\"value\">—</strong>"); i++) again = await NextOf(client, "talos-stat");
-        Assert.MatchesRegex("""<strong class="value">[0-9.]+%</strong>""", again);
-        Assert.MatchesRegex("""style="--from: 0; --to: 0\.[0-9]+""", again);
+        var again = await NextOf(client, "stat");
+        for (var i = 0; i < 5 && (string?)again["cpu"] == "—"; i++) again = await NextOf(client, "stat");
+        Assert.MatchesRegex("^[0-9.]+%$", again["cpu"]!.GetValue<string>());
+        Assert.IsGreaterThan(0, (double)again["cpuFill"]!);
 
+        // Talos から来た字は、そのまま字として送る(画面は textContent に入れる)
         m.Kernel.Writer.TryWrite("kern: <b>hello</b>"u8.ToArray());
-        var log = await NextOf(client, "talos-log-kernel");
-        // Talos から来た文は HTML として読ませない
-        Assert.AreEqual("""<pre id="talos-log-kernel" data-append data-reset=""><span>kern: &lt;b&gt;hello&lt;/b&gt;</span></pre>""", log.Trim());
+        var kernel = await NextOf(client, "log", "kernel");
+        Assert.AreEqual("kern: <b>hello</b>", (string?)kernel["lines"]![0]);
+        Assert.IsTrue((bool)kernel["reset"]!);
         m.Machined.Writer.TryWrite("one\ntwo\n"u8.ToArray());
-        var machined = await NextOf(client, "talos-log-machined");
-        Assert.Contains("<span>one</span><span>two</span>", machined);
+        var machined = await NextOf(client, "log", "machined");
+        Assert.AreSequenceEqual(["one", "two"], machined["lines"]!.AsArray().Select(l => (string?)l));
 
         // ブラウザが閉じたら止める
         await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
@@ -365,13 +367,14 @@ public class TalosTests
         foreach (var n in all) m.Fail.Add(n);
         var run = TalosRelay.Run(server, _ => WithTalos, _ => m, _ => { }, CancellationToken.None, interval: TimeSpan.FromMilliseconds(50));
         await SendText(client, """{"token":"tok"}""");
-        var note = await NextOf(client, "talos-status");
-        Assert.Contains("""data-kind="error">Talos のノードに届きません""", note);
-        Assert.Contains("""data-state="stale""", await NextOf(client, "talos-stat"));
+        var note = await NextOf(client, "note");
+        Assert.AreEqual("error", (string?)note["kind"]);
+        Assert.StartsWith("Talos のノードに届きません", note["text"]!.GetValue<string>());
+        Assert.AreEqual("stale", (string?)(await NextOf(client, "stat"))["state"]);
         // 読めるようになったら(5 秒ごとに読み直す)、バーの文を戻して live
         foreach (var n in all) m.Fail.Remove(n);
-        Assert.AreEqual("""<p id="talos-status" data-note></p>""", (await NextOf(client, "talos-status")).Trim());
-        Assert.Contains("""data-state="live""", await NextOf(client, "talos-stat"));
+        Assert.AreEqual("", (string?)(await NextOf(client, "note"))["text"]);
+        Assert.AreEqual("live", (string?)(await NextOf(client, "stat"))["state"]);
         await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
         await run.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
     }
@@ -408,7 +411,7 @@ public class TalosTests
         var run = TalosRelay.Run(server, _ => target, _ => { opened = true; return new FakeMachine(); }, _ => { }, CancellationToken.None);
         await SendText(client, """{"token":"tok"}""");
         // 閉じる前に、次にすることが分かる文をバーに出させる
-        Assert.Contains("この先ではダッシュボードを使えません", await NextOf(client, "talos-status"));
+        Assert.Contains("この先ではダッシュボードを使えません", (await NextOf(client, "note"))["text"]!.GetValue<string>());
         Assert.AreEqual("token rejected", await ClosedReason(client));
         await run.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
         Assert.IsFalse(opened);
@@ -445,7 +448,7 @@ public class TalosTests
             var (server, client) = await WebSocketPair();
             var run = TalosRelay.Run(server, _ => WithTalos, _ => new FakeMachine(), _ => { }, CancellationToken.None);
             await SendText(client, """{"token":"tok"}""");
-            await NextOf(client, "talos-stat");
+            await NextOf(client, "stat");
             open.Add((client, run));
         }
         var (s5, c5) = await WebSocketPair();

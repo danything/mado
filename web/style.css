@@ -884,7 +884,7 @@ dialog[open] > article {
   font-variant-numeric: tabular-nums;
 }
 /* メーターは 1px の地の線に、主の色の 2px の線と淡い光。長さは transform の scaleX。
- * 2 秒ごとに mado が書き直すので、前の値(--from)から今の値(--to)へ CSS の animation で動かす(Slices/DashStat.cshtml) */
+ * 2 秒ごとに mado が書き直すので、前の値(--from)から今の値(--to)へ CSS の animation で動かす(pages/talos.ts) */
 .meter .track {
   grid-column: 1 / -1;
   position: relative;
@@ -1048,7 +1048,7 @@ dialog[open] > article {
   font-size: 0.75rem;
   line-height: 1.45;
 }
-/* 1 行ずつ(mado の Slices/DashLog.cshtml)。長い行は語の切れ目で折り返し、続きは字下げして次の行と見分ける */
+/* 1 行ずつ(pages/talos.ts)。長い行は語の切れ目で折り返し、続きは字下げして次の行と見分ける */
 .talos-logs pre > span {
   display: block;
   padding-left: 2em;
