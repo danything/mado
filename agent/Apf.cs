@@ -20,7 +20,7 @@ internal interface IMePort : IDisposable
 /// 形は Intel の rpc-go(internal/lm)・go-wsman-messages(pkg/apf)・LMS(UNS/PortForwardingService)に合わせて書いた(Apache-2.0。コードは写していない)。
 ///
 /// 1. こちらから PROTOCOL_VERSION を送る
-/// 2. ME の要求に答える: PROTOCOL_VERSION には同じものを返し、SERVICE_REQUEST は受け、GLOBAL_REQUEST(tcpip-forward)は成功で返し、KEEPALIVE には答える
+/// 2. ME の要求に答える: PROTOCOL_VERSION には同じものを返し、SERVICE_REQUEST は受け、GLOBAL_REQUEST(tcpip-forward)は成功で返し、KEEPALIVE には答え、ME から開くチャンネルは断る
 /// 3. ME が 16992 と 623 の tcpip-forward を知らせたら(623 は少し待つだけ)、チャンネルを 1 つ開く(forwarded-tcpip、宛先の port 16992)。16993 だけならローカルの TLS を強制した AMT なので断る
 /// 4. あとは CHANNEL_DATA でバイトを運ぶ。送るのは相手の窓と MEI の最大長の小さいほうずつ。受けた分は WINDOW_ADJUST で返す
 ///
@@ -246,6 +246,13 @@ internal sealed class ApfStream : Stream
             case ChannelClose:
                 if (U32(1) != OurChannel) return null;
                 return "ME がチャンネルを閉じた";
+            case ChannelOpen:
+            {
+                // ME から開くチャンネル(WS-Man のイベントなど)は受けない。ホストの網へ出る中継にはならない
+                var len = (int)U32(1);
+                await Send(Message(ChannelOpenFailure, U32(5 + len), 1, 0, 0), stop.Token);
+                return null;
+            }
             case Disconnect:
                 return $"ME が切った(理由 {U32(1)})";
             default:

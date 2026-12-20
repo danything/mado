@@ -77,6 +77,12 @@ public class ApfTests
                             Send(Str(ApfStream.GlobalRequest, "tcpip-forward", rest));
                         }
                         Send(Msg(ApfStream.KeepAliveRequest, 0xC0FFEE));
+                        // ME から開くチャンネル(WS-Man のイベントなど)。ホストは断る
+                        var open = new byte[12];
+                        BinaryPrimitives.WriteUInt32BigEndian(open, 77);
+                        BinaryPrimitives.WriteUInt32BigEndian(open.AsSpan(4), 4096);
+                        BinaryPrimitives.WriteUInt32BigEndian(open.AsSpan(8), 4096);
+                        Send(Str(ApfStream.ChannelOpen, "forwarded-tcpip", open));
                     }
                     break;
                 case ApfStream.ChannelOpen:
@@ -158,6 +164,8 @@ public class ApfTests
         Assert.AreSequenceEqual(new uint[] { 623, 16992 }, ok.Order().ToArray());
         // KEEPALIVE には cookie を返す
         Assert.Contains(m => m[0] == ApfStream.KeepAliveReply && BinaryPrimitives.ReadUInt32BigEndian(m.AsSpan(1)) == 0xC0FFEE, sent);
+        // ME から開くチャンネルは断る
+        Assert.Contains(m => m[0] == ApfStream.ChannelOpenFailure && BinaryPrimitives.ReadUInt32BigEndian(m.AsSpan(1)) == 77, sent);
         // 受けた分は窓を戻す
         Assert.Contains(m => m[0] == ApfStream.WindowAdjust && BinaryPrimitives.ReadUInt32BigEndian(m.AsSpan(1)) == FakeMe.MeChannel, sent);
         Assert.AreEqual(ApfStream.RxWindow, me.HostWindow);
