@@ -1,7 +1,7 @@
 # Linux のコンテナで動かす mado(リバースプロキシの後ろ。README の「コンテナで動かす」)。
 # Native AOT なので SDK でビルドして chiseled(distroless。シェルもパッケージマネージャも無い)の上に置くだけ。
 # chiseled は glibc なので、ビルドも同じ Ubuntu(resolute)の SDK で linux-x64 向けに組む。-aot の SDK には AOT のリンクに要る clang などが入っている。
-# 画面(web/)は server のビルドが tsc で書き出して埋め込む(道具は web/web.targets が取って integrity を確かめる)
+# 画面(web/)は server のビルドが bun で束ねて縮めて埋め込む(Bun はビルドの段だけ。web/web.targets が取って integrity を確かめる。実行の段には入らない)
 FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot AS build
 WORKDIR /src
 COPY tsconfig.json ./

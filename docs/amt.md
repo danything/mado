@@ -160,7 +160,7 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
 
 ## 試験
 
-画面の単体テストは `dotnet run --project tests/web`(試験を tsc で書き出し、Chromium で動かす。初めての前に Chromium を入れる。`tests/web/Mado.Web.Tests.csproj` の頭)。
+画面の単体テストは `dotnet run --project tests/web`(試験を bun で書き出し、Chromium で動かす。初めての前に Chromium を入れる。`tests/web/Mado.Web.Tests.csproj` の頭)。
 
 - `web/amt/*.test.ts`: Digest(RFC 2617 の例)、WS-Man の封筒と返事、偽の AMT(`web/amt/amt.fixture.ts`)とのリダイレクトと SOL、IDE-R(OPEN_SESSION、TEST_UNIT_READY・READ_CAPACITY・緩衝より大きい READ_10・範囲の外の読み出し・PING)、起動の設定の手順
 - `web/saved-login.test.ts`: パスワードの保存(保存・読み出し・上書き・消去・先と種類ごとの分離・置いたものに平文が無く鍵を取り出せないこと・使えない環境)。WebCrypto と IndexedDB はブラウザの本物(下の「IndexedDB」)。`web/two-press.test.ts`: 2 回押しと、1 回押しの「電源オン」

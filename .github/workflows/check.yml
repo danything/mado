@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.101
-      # obj/vendor は web/web.targets が取って確かめた tsc・oxlint・oxfmt・xterm.js・Blades CSS(印があれば取り直さない)
+      # obj/vendor は web/web.targets が取って確かめた Bun・xterm.js・Blades CSS(印があれば取り直さない)
       - uses: actions/cache@v6
         with:
           path: |
@@ -24,11 +24,11 @@ jobs:
             obj/vendor
           key: check-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets') }}
           restore-keys: check-${{ runner.os }}-
-      # lint と整形(oxlint と oxfmt --check。直さず、差分があれば落とす)
+      # lint と整形(bun lint と bun fmt --check。直さず、差分があれば落とす)
       - run: dotnet msbuild server/Mado.csproj -t:Lint -nologo
-      # MSTest.Sdk のテストプロジェクトはそれ自体が実行ファイル(Microsoft.Testing.Platform)。server のビルドで画面も tsc で書き出す(型が合わなければ落ちる)
+      # MSTest.Sdk のテストプロジェクトはそれ自体が実行ファイル(Microsoft.Testing.Platform)。server のビルドで画面も bun で型を確かめて束ねる(型が合わなければ落ちる)
       - run: dotnet run --project tests/Mado.Tests.csproj
-      # 画面の試験(web/**/*.test.ts)。試験も入れて tsc で書き出し、Chromium で動かす
+      # 画面の試験(web/**/*.test.ts)。試験も入れて bun で書き出し、Chromium で動かす
       - run: dotnet build tests/web/Mado.Web.Tests.csproj
       - run: pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install --with-deps chromium
       - run: dotnet run --project tests/web/Mado.Web.Tests.csproj --no-build
@@ -65,8 +65,8 @@ jobs:
             obj/vendor
           key: package-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'web/web.targets', 'agent/libdatachannel.targets') }}-wix5.0.2
           restore-keys: package-${{ runner.os }}-
-      # oxlint と oxfmt の Windows の zip を取って sha256 を確かめ、System32 の tar で開けること(lint そのものは check で回す)
-      - run: dotnet msbuild server/Mado.csproj -t:FetchWebLintTools -nologo
+      # Windows の Bun の zip を取って sha256 を確かめ、開けること(lint そのものは check で回す)
+      - run: dotnet msbuild server/Mado.csproj -t:FetchWebTools -nologo
       # Windows でも試験を回す(CNG など、Linux と違うところで落ちることがある)
       - run: dotnet run --project tests/Mado.Tests.csproj
       - run: dotnet publish server/Mado.csproj -c Release -r win-x64 -o publish

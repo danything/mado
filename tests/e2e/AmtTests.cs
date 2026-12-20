@@ -17,7 +17,8 @@ public class AmtTests
 
     const string Origin = "http://mado.test:8080";
     const string Password = "P@ssw0rd!";
-    const string AmtRow = "label.target:has(input[value=\"z440-amt\"])";
+    /// <summary>一覧のつなぐ先のリンク(先ごとのページへ)</summary>
+    static string Link(string name) => $"a.target[href=\"/{(name.StartsWith("z440-talos") ? "talos" : name == "pc" ? "rdp" : "amt")}/{name}\"]";
 
     static readonly SemaphoreSlim gate = new(1);
     static IPlaywright? playwright;
@@ -81,7 +82,7 @@ public class AmtTests
         checks.Check(targets.Contains(("z440-amt", "amt")) && targets.Contains(("pc", "rdp")) && targets.Contains(("z440-talos", "talos")),
             $"/api/session の targets: {session.GetProperty("targets")}");
 
-        // 2・3・5〜8 は本物の web/amt と web/talos のクライアントをページの中で動かす。
+        // 2・3・5〜7 は本物の web/amt のクライアントをページの中で動かす。8 はページの中から /ws/talos につなぐ。
         // 試験も入れて書き出した web/ を mado の origin の /__e2e/ に route で置き、そこから読む(Cookie と Origin はブラウザが付ける)。
         // 本番の /amt/client.js を使わないのは、偽の AMT の部品と同じ木から読まないと instanceof が合わないため
         await using var browser = await pw.Chromium.LaunchAsync();
@@ -126,7 +127,7 @@ public class AmtTests
             $"IDE-R の読み出しに答えた ({stats}、{r.GetProperty("ider").GetProperty("reason")})");
         checks.Check(r.GetProperty("boot").TryGetProperty("result", out var br) && br.GetInt32() == 0, $"IDE-R から起動の設定と電源の操作 ({S("boot")})");
         // 8. Talos のダッシュボード: /ws/talos は talos の先のトークンだけを受ける。
-        // mado が偽の Talos API(FakeTalos.cs)を mTLS で読み、ホスト名とサービスの数の入った stat と、カーネルと machined のログを流す
+        // mado が偽の Talos API(FakeTalos.cs)を mTLS で読み、ホスト名とサービスの入った中身と、カーネルと machined のログを HTML で流す
         checks.Check(S("dashTalos") == $"{FakeTalos.Hostname}/14", $"Talos の先のトークンで Talos API を読んで流す ({S("dashTalos")})");
         checks.Check(S("dashAmt") == "token rejected", $"AMT の先のトークンではダッシュボードを動かさない ({S("dashAmt")})");
 
@@ -154,7 +155,6 @@ public class AmtTests
           const { BufferedTransport, FAKE, fakeIso } = await import("/__e2e/amt/amt.fixture.js");
           const { IderSession } = await import("/__e2e/amt/ider.js");
           const { SolSession } = await import("/__e2e/amt/redirect.js");
-          const { DashboardSession } = await import("/__e2e/talos/dashboard.js");
           const sleep = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
           const session = await (await fetch("/api/session")).json();
           const out = {};
@@ -223,18 +223,26 @@ public class AmtTests
             out.ider = { stats: ider.stats, reason };
             out.boot = await amt.bootFromIder();
           }
+          // mado が書いた HTML の切れ端を受ける(pages/talos.ts と同じく、一番外の要素の id で見分ける)
           const dash = async (target) => {
-            const d = await DashboardSession.open(`${session.ws}/talos`, await token(target));
+            const ws = new WebSocket(`${session.ws}/talos`);
             const seen = { stat: "", kernel: false, machined: false };
+            const doc = (html) => new DOMParser().parseFromString(html, "text/html").body.firstElementChild;
             const got = new Promise((resolve) => {
-              d.onMessage = (m) => {
-                if (m.t === "stat") seen.stat = `${m.hostname}/${m.services.length}`;
-                if (m.t === "log") seen[m.source] = true;
+              ws.addEventListener("message", (e) => {
+                const el = doc(e.data);
+                if (el?.id === "talos-stat" && el.dataset.state === "live")
+                  seen.stat = `${el.querySelector("#talos-host").textContent}/${el.querySelectorAll("#talos-services li").length}`;
+                if (el?.id === "talos-log-kernel") seen.kernel = true;
+                if (el?.id === "talos-log-machined") seen.machined = true;
                 if (seen.stat && seen.kernel && seen.machined) resolve(seen.stat);
-              };
+              });
+              ws.addEventListener("close", (e) => resolve(e.reason));
             });
-            const r = await Promise.race([got, d.done, sleep(15000, "timeout")]);
-            d.close();
+            await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+            ws.send(JSON.stringify({ token: await token(target) }));
+            const r = await Promise.race([got, sleep(15000, "timeout")]);
+            ws.close();
             return r;
           };
           out.dashTalos = await dash("z440-talos");
@@ -251,9 +259,17 @@ public class AmtTests
         await context.AddCookiesAsync([new Cookie { Name = "mado", Value = E2E.LoginCookie(), Url = Origin }]);
         var page = await context.NewPageAsync();
         page.Console += (_, m) => Console.WriteLine($"console: {m.Text}");
+        // トップは一覧だけ。先を押すとその先のページ(/amt/<名前> など)に移る
         await page.GotoAsync(Origin);
-        await page.WaitForSelectorAsync("#home:not([hidden])");
+        await page.WaitForSelectorAsync("#target-field");
         return page;
+    }
+
+    /// <summary>一覧から先のページに移り、欄が出る(スクリプトが送るのを受けられるようになる)まで待つ</summary>
+    static async Task Choose(IPage page, string name)
+    {
+        await page.ClickAsync(Link(name));
+        await page.WaitForSelectorAsync("#login:not([hidden])");
     }
 
     /// <summary>「開く」を押して、AMT の画面が出るまで待つ</summary>
@@ -274,7 +290,7 @@ public class AmtTests
     static async Task CloseAmt(IPage page)
     {
         await page.ClickAsync("#amt button[data-amt=\"close\"]");
-        await page.WaitForSelectorAsync("#home:not([hidden])");
+        await page.WaitForSelectorAsync("#login:not([hidden])");
     }
 
     static void Fail(string message) => throw new Exception(message);
@@ -289,7 +305,7 @@ public class AmtTests
           const name = (e) => e.id || e.getAttribute("aria-labelledby") || e.className || e.tagName;
           const shown = (e) => { const r = box(e); return r.width > 0 && r.height > 0; };
           const blocks = [
-            ...document.querySelectorAll("#talos-dash > .talos-head, #talos-dash > .talos-meters, #talos-dash > #talos-errors, .talos-lists > section, .talos-logs > section"),
+            ...document.querySelectorAll("#talos-stat > .talos-head, #talos-stat > .talos-meters, #talos-stat > #talos-errors, .talos-lists > section, .talos-logs > section"),
           ].filter(shown);
           const out = [];
           // 0.5px は小数の丸め
@@ -393,7 +409,7 @@ public class AmtTests
     {
         await using var browser = await pw.Chromium.LaunchAsync();
         var page = await NewPage(browser);
-        await page.ClickAsync(AmtRow);
+        await Choose(page, "z440-amt");
         await page.WaitForTimeoutAsync(300);
         if (JsonDocument.Parse(await page.EvaluateAsync<string>(SaveStateScript)).RootElement.GetProperty("shown").GetBoolean())
             Fail("保存が使えないのにチェックが出ている");
@@ -420,9 +436,8 @@ public class AmtTests
             Args = [$"--unsafely-treat-insecure-origin-as-secure={Origin}"],
         });
         var page = await NewPage(browser);
-        // 丸いラジオは隠してあるので、行を押す
-        await page.ClickAsync(AmtRow);
-        Console.WriteLine($"欄: {await page.TextContentAsync("#username-label")} / {await page.InputValueAsync("input[name=username]")}");
+        await Choose(page, "z440-amt");
+        Console.WriteLine($"欄: {await page.TextContentAsync("#login label span")} / {await page.InputValueAsync("input[name=username]")}");
         // 保存のチェックは出ていて、既定はオフ。保存が無いので「保存を消去」は出ない
         await WaitSave(page, new { shown = true, @checked = false, forget = false });
         // 枠の色が変わり終わるのを待つ
@@ -544,16 +559,14 @@ public class AmtTests
         if (string.Join(",", db.Ids) != "amt:z440-amt") Fail("保存した先が違う");
         if (db.Extractable != false || db.Exported != "取り出せない") Fail("鍵を取り出せる");
         if (db.Text.Contains(Password) || db.Text.Contains("admin")) Fail("平文のまま置いてある");
-        // ほかの先には持ち越さない。Talos では欄ごと出ず、RDP の先は空のまま
-        await page.ClickAsync("label.target:has(input[value=\"z440-talos\"])");
-        await WaitSave(page, new { shown = false });
-        await page.ClickAsync("label.target:has(input[value=\"pc\"])");
+        // ほかの先には持ち越さない。RDP の先は空のまま(Talos の先のページには欄が無い)
+        await Choose(page, "pc");
         await WaitSave(page, new { shown = true, @checked = false, forget = false, password = "" });
-        await page.ClickAsync(AmtRow);
+        await Choose(page, "z440-amt");
         await WaitSave(page, new { @checked = true, forget = true, password = Password });
         // 開き直しても入っている。自動ではつながず、「開く」を押すとそのままつながる
         await page.ReloadAsync();
-        await page.WaitForSelectorAsync("#home:not([hidden])");
+        await page.WaitForSelectorAsync("#login:not([hidden])");
         await WaitSave(page, new { @checked = true, forget = true, password = Password });
         if (!await page.IsHiddenAsync("#amt")) Fail("保存があると自動でつないだ");
         await OpenAmt(page);
@@ -591,7 +604,7 @@ public class AmtTests
             }
             """);
         await page.ReloadAsync();
-        await page.WaitForSelectorAsync("#home:not([hidden])");
+        await page.WaitForSelectorAsync("#login:not([hidden])");
         await WaitSave(page, new { @checked = true, forget = true, password = "stale" });
         // 断られたら 1 度でやめ、欄には入れ直さない(同じものをもう一度送らせない)。保存は残り、消すか上書きできる
         var wsman = 0;
@@ -639,26 +652,18 @@ public class AmtTests
         await CloseAmt(page);
         await WaitSave(page, new { @checked = true, forget = true, password = Password });
 
-        // Talos のダッシュボード: 一覧で選ぶとユーザー名とパスワードの欄が隠れ、ボタンは「開く」。
-        // 押すとすぐ画面いっぱいのダッシュボードになり、/ws/talos につなぐ。mado が偽の Talos API(FakeTalos.cs)を読み、ホスト名・サービス・ログが出る
+        // Talos のダッシュボード: 一覧の先を押すと、そのページ(/talos/<名前>)が画面いっぱいのダッシュボード。欄も「開く」も無く、すぐ /ws/talos につなぐ。
+        // mado が偽の Talos API(FakeTalos.cs)を読み、ホスト名・サービス・ログを HTML にして送ってくる
         var talosSockets = 0;
         page.WebSocket += (_, ws) =>
         {
             if (new Uri(ws.Url).AbsolutePath == "/ws/talos") Interlocked.Increment(ref talosSockets);
         };
-        await page.ClickAsync("label.target:has(input[value=\"z440-talos\"])");
-        if (await page.IsVisibleAsync("input[name=username]") || await page.IsVisibleAsync("input[name=password]"))
-            Fail("Talos の先でユーザー名とパスワードの欄が出ている");
-        var open = (await page.TextContentAsync("button[type=submit]"))!.Trim();
-        if (open != "開く") Fail($"Talos の先のボタンが「{open}」");
-        Console.WriteLine($"Talos の先: {open}");
-        await page.WaitForTimeoutAsync(300);
-        await page.ScreenshotAsync(new() { Path = E2E.Out("talos-home.png") });
-        await page.ClickAsync("button[type=submit]");
-        await page.WaitForSelectorAsync("#talos:not([hidden])", new() { Timeout = 10000 });
-        if (!await page.IsHiddenAsync("#home")) Fail("ダッシュボードを開いても一覧が残っている");
+        await page.ClickAsync("a.target[href=\"/talos/z440-talos\"]");
+        await page.WaitForURLAsync($"{Origin}/talos/z440-talos");
+        if (await page.QuerySelectorAsync("#home, input[name=password]") is not null) Fail("Talos のページに一覧か欄がある");
         await page.WaitForFunctionAsync($"() => document.querySelector(\"#talos-host\")?.textContent === \"{FakeTalos.Hostname}\"", null, new() { Timeout = 15000 });
-        await page.WaitForSelectorAsync("#talos-dash[data-state=\"live\"]");
+        await page.WaitForSelectorAsync("#talos-stat[data-state=\"live\"]");
         await page.WaitForFunctionAsync("() => document.querySelector(\"#talos-log-kernel\")?.textContent?.includes(\"e2e: kernel hello\") && document.querySelector(\"#talos-log-machined\")?.textContent?.includes(\"e2e: machined hello\")", null, new() { Timeout = 10000 });
         // 困っているサービス(健康の確かめに落ちた kubelet)が上
         var services = await page.EvalOnSelectorAllAsync<string[]>("#talos-services li", "(ls) => ls.map((l) => l.textContent.trim())");
@@ -723,14 +728,14 @@ public class AmtTests
         if (string.Join(",", powerPosts) != "/api/talos/z440-talos/reboot") Fail($"Talos: 頼んだもの {string.Join(",", powerPosts)}");
         Console.WriteLine($"Talos の電源: {await page.TextContentAsync("#talos-status")}");
         await page.ScreenshotAsync(new() { Path = E2E.Out("talos-power.png") });
-        await page.ClickAsync("#talos button[data-talos=\"close\"]");
-        await page.WaitForSelectorAsync("#home:not([hidden])");
-        if (!await page.IsHiddenAsync("#talos")) Fail("閉じてもダッシュボードの画面が残っている");
+        // 「閉じる」は一覧(/)へのリンク
+        await page.ClickAsync("#talos-close");
+        await page.WaitForSelectorAsync("#target-field");
+        if (await page.QuerySelectorAsync("#talos") is not null) Fail("閉じてもダッシュボードの画面が残っている");
         if (!fakeTalos!.Calls.Contains("Reboot")) Fail("偽の Talos API に Reboot が届いていない");
 
         // 鍵の読めない先(z440-talos-nokey)は mado が理由を付けて閉じ、「もう一度開く」が出る
-        await page.ClickAsync("label.target:has(input[value=\"z440-talos-nokey\"])");
-        await page.ClickAsync("button[type=submit]");
+        await page.ClickAsync(Link("z440-talos-nokey"));
         await page.WaitForSelectorAsync("#talos-reopen:not([hidden])", new() { Timeout = 10000 });
         // 終わった直後(0.5 秒)は押せず、そのあと「もう一度開く」に焦点を置く(Enter で開き直せる)
         if (!await page.IsDisabledAsync("#talos-reopen")) Fail("終わった直後から「もう一度開く」を押せる");
@@ -739,14 +744,17 @@ public class AmtTests
         if (!await page.EvalOnSelectorAsync<bool>("#talos-reopen", "(b) => b === document.activeElement")) Fail("「もう一度開く」に焦点が無い");
         Console.WriteLine($"Talos(鍵なし): {await page.TextContentAsync("#talos-name")}・{await page.TextContentAsync("#talos-status")}");
         await page.ScreenshotAsync(new() { Path = E2E.Out("talos-closed.png") });
+        // 開き直すのはページの読み直し
         var before = talosSockets;
         await page.Keyboard.PressAsync("Enter");
         for (var i = 0; i < 50 && talosSockets == before; i++) await page.WaitForTimeoutAsync(100);
         if (talosSockets != before + 1) Fail("「もう一度開く」で /ws/talos につなぎ直さない");
         await page.WaitForSelectorAsync("#talos-reopen:not([hidden])");
-        await page.ClickAsync("#talos button[data-talos=\"close\"]");
-        await page.WaitForSelectorAsync("#home:not([hidden])");
+        await page.ClickAsync("#talos-close");
+        await page.WaitForSelectorAsync("#target-field");
         // 暗いテーマのつなぐ前の画面
+        await Choose(page, "z440-amt");
+        await WaitSave(page, new { @checked = true, forget = true, password = Password });
         await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Dark });
         await page.ScreenshotAsync(new() { Path = E2E.Out("amt-home-dark.png") });
         // ログアウトすると、保存したものと鍵をこの端末から消してから /logout に移る

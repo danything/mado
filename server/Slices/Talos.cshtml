@@ -1,0 +1,35 @@
+@inherits RazorSlice<TalosPage>
+@implements IUsesLayout<Layout, LayoutModel>
+@functions {
+    public LayoutModel LayoutModel => new($"{Model.Name} - mado", "talos.js");
+}
+@* Talos のダッシュボード。上の常に出ているバーは SOL と同じ形。下の中身は mado が Talos API から読んで書き、/ws/talos で送ってくる(TalosRelay) *@
+<section id="talos" data-ws="@Model.Ws" data-target="@Model.Name">
+  <nav class="bar overlay pinned" id="talos-bar" data-shown>
+    <ul>
+      <li><strong id="talos-name">@Model.Name</strong><span class="kind">Talos</span></li>
+      <li><span id="talos-status" class="note" role="status"@Markup.Attr("data-kind", Model.Note?.Kind)>@Model.Note?.Text</span></li>
+    </ul>
+    <ul>
+      @* 電源の操作(シャットダウン・再起動)。2 回押しで確定する(two-press.ts) *@
+      <li id="talos-actions"></li>
+      @* mado が閉じたら出す *@
+      <li><button type="button" class="secondary" id="talos-reopen" hidden>もう一度開く</button></li>
+      <li><a href="/" role="button" class="secondary" id="talos-close">閉じる</a></li>
+    </ul>
+  </nav>
+  @* 強弱は順位: ホスト名、CPU とメモリ、サービス、プロセス、ログの順 *@
+  <div id="talos-dash">
+    @await RenderPartialAsync(DashStat.Create(new DashStatView(null, "loading")))
+    <div class="talos-logs">
+      <section aria-labelledby="talos-log-kernel-title">
+        <h3 id="talos-log-kernel-title">カーネル</h3>
+        <pre id="talos-log-kernel" tabindex="0"></pre>
+      </section>
+      <section aria-labelledby="talos-log-machined-title">
+        <h3 id="talos-log-machined-title">machined</h3>
+        <pre id="talos-log-machined" tabindex="0"></pre>
+      </section>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,3 @@
+@inherits RazorSlice<DashLogView>
+@* ログの行。画面は同じ id の pre の後ろに足す(data-append)。data-reset はつなぎ直したので前の行を消す(pages/talos.ts) *@
+<pre id="talos-log-@Model.Source" data-append@(Markup.Attr("data-reset", Model.Reset ? "" : null))>@foreach (var line in Model.Lines){<span>@line</span>}</pre>

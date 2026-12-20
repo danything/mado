@@ -464,8 +464,7 @@ describe("attachChannels のタッチ", () => {
     const client = {
       sendChannel: (_name: string, d: Uint8Array) => sent.push(d),
       onChannel: undefined as
-        | ((name: string, data: Uint8Array) => void)
-        | undefined,
+        ((name: string, data: Uint8Array) => void) | undefined,
     };
     const ch = attachChannels(client as unknown as RdpClient, () => {}, {
       touch,

@@ -10,7 +10,6 @@ public class WebAssetsTests
     static readonly byte[] Script = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("export const a = 1;\n", 200)));
     static readonly Dictionary<string, WebAssets.Asset> Files = new()
     {
-        ["/index.html"] = WebAssets.Make("/index.html", Encoding.UTF8.GetBytes("<!doctype html><title>mado</title>")),
         ["/rdp/client.js"] = WebAssets.Make("/rdp/client.js", Script, Pack(Script, s => new BrotliStream(s, CompressionLevel.SmallestSize)), Pack(Script, s => new GZipStream(s, CompressionLevel.SmallestSize))),
         ["/x.bin"] = WebAssets.Make("/x.bin", new byte[4096]),
     };
@@ -25,7 +24,7 @@ public class WebAssetsTests
     static async Task<(bool Found, HttpResponse Response, byte[] Body)> Get(string path, string? acceptEncoding = null, string? ifNoneMatch = null)
     {
         var ctx = new DefaultHttpContext();
-        ctx.Request.Path = path;
+        ctx.Request.Path = WebAssets.Prefix + path;
         if (acceptEncoding is not null) ctx.Request.Headers.AcceptEncoding = acceptEncoding;
         if (ifNoneMatch is not null) ctx.Request.Headers.IfNoneMatch = ifNoneMatch;
         var body = new MemoryStream();
@@ -41,13 +40,12 @@ public class WebAssetsTests
     }
 
     [TestMethod]
-    public async Task 根は_index_html_で毎回確かめさせる()
+    public async Task assets_の下のほかは返さない()
     {
-        var (found, res, body) = await Get("/");
-        Assert.IsTrue(found);
-        Assert.AreEqual("text/html; charset=utf-8", res.ContentType);
-        Assert.AreEqual("no-cache", res.Headers.CacheControl.ToString());
-        Assert.AreEqual("<!doctype html><title>mado</title>", Encoding.UTF8.GetString(body));
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Path = "/rdp/client.js";
+        // ページの道(/rdp/<名前>)とぶつからないよう、スクリプトは /assets/ の下だけ
+        Assert.IsFalse(await WebAssets.TryServe(ctx, Files));
     }
 
     [TestMethod]
@@ -93,17 +91,12 @@ public class WebAssetsTests
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var files = WebAssets.Files;
         Console.WriteLine($"{files.Count} 個、{files.Values.Sum(f => f.Body.Length) / 1024} KB(Brotli {files.Values.Sum(f => (f.Brotli ?? f.Body).Length) / 1024} KB)を {sw.ElapsedMilliseconds} ms で読んだ");
-        foreach (var path in new[] { "/index.html", "/style.css", "/app.js", "/rdp/rfxpool.js", "/rdp/rfx.worker.js", "/vendor/xterm.mjs", "/vendor/addon-fit.mjs", "/vendor/xterm.css", "/vendor/blades.min.css" })
+        foreach (var path in new[] { "/style.css", "/home.js", "/rdp.js", "/amt.js", "/talos.js", "/rfx.worker.js", "/vendor/xterm.mjs", "/vendor/addon-fit.mjs", "/vendor/xterm.css", "/vendor/blades.min.css" })
             Assert.IsTrue(files.ContainsKey(path), path);
-        // 試験は入れない
-        // 書き出したモジュールは index.html で先に読ませる(Worker のものは入れない)
-        var index = Encoding.UTF8.GetString(files["/index.html"].Body);
-        Assert.Contains("<link rel=\"modulepreload\" href=\"./rdp/rfxpool.js\" />", index);
-        Assert.DoesNotContain("rfx.worker.js", index);
-        Assert.DoesNotContain("<!-- modulepreload -->", index);
-        Assert.DoesNotContain(k => k.Contains(".test.") || k.Contains(".fixture."), files.Keys);
+        // HTML は mado が書く(server/Slices/)。試験は入れない
+        Assert.DoesNotContain(k => k.EndsWith(".html") || k.Contains(".test.") || k.Contains(".fixture."), files.Keys);
         // 文字のものはビルドで縮めたものも入っている
-        var app = files["/app.js"];
+        var app = files["/rdp.js"];
         Assert.IsNotNull(app.Brotli);
         Assert.AreSequenceEqual(app.Body, new BrotliStream(new MemoryStream(app.Brotli!), CompressionMode.Decompress).ReadAllBytes());
         Assert.AreSequenceEqual(app.Body, new GZipStream(new MemoryStream(app.Gzip!), CompressionMode.Decompress).ReadAllBytes());

@@ -111,7 +111,7 @@ RDP で違うところ:
 
 ## 転送方式の選択
 
-ユーザーには選ばせず、上から順に試す(`app.ts` の `Mode`)。
+ユーザーには選ばせず、上から順に試す(`web/pages/rdp.ts` の `Mode`)。
 
 1. GFX + H.264。ブラウザが H.264 を復号できるとき(`VideoDecoder.isConfigSupported`)だけ、版 8.1 で AVC420、版 10.0〜10.7 で AVC444 / AVC444v2 を宣言する
 2. GFX。H.264 の復号が 60 回続けて失敗したら(`onAvcBroken`)、H.264 を宣言せずにつなぎ直す。版 10.x には AVC_DISABLED を付ける
@@ -152,7 +152,7 @@ RDP で違うところ:
 
 ## テスト
 
-単体テストは `dotnet run --project tests/web`(試験を tsc で書き出し、Chromium で動かす)。PDU のバイト列、実データの矩形、偽の通信路での `RdpClient` などを確かめる。ホストに .NET SDK は入れず、wslc のコンテナで動かしてよい。
+単体テストは `dotnet run --project tests/web`(試験を bun で書き出し、Chromium で動かす)。PDU のバイト列、実データの矩形、偽の通信路での `RdpClient` などを確かめる。ホストに .NET SDK は入れず、wslc のコンテナで動かしてよい。
 
 ### xrdp(MCS から画面、入力、クリップボードまで。CredSSP は無い)
 

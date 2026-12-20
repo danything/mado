@@ -116,8 +116,8 @@ html,
 body {
   height: 100%;
 }
-/* つないでいる間(RDP・AMT)は窓いっぱいの 1 枚なので巻かない。開いたメニューの影などで数 px はみ出して、巻き取りの棒が出ていた */
-html:has(#home[hidden]) {
+/* つないでいる間(RDP・AMT)と Talos のダッシュボードは窓いっぱいの 1 枚なので巻かない。開いたメニューの影などで数 px はみ出して、巻き取りの棒が出ていた */
+html:has(#home[hidden], #talos) {
   overflow: hidden;
 }
 /* ダイアログ(#cert・#confirm)を開いている間は後ろのページを巻かない。Esc・背景のクリックで閉じても :modal が外れて戻る。スクロールバーが消えて横にずれないよう、その幅は空けたままにする */
@@ -439,14 +439,13 @@ select:focus {
   color: var(--mado-fg);
 }
 
-/* つなぐ先の一覧(RDP と AMT が並ぶ)。1 行の並びなので地に置く。
- * 選んでいるものは左の縦線と主の色の太字で示し、行は塗らない。種類は事実なので、札にせず控えた字で添える */
+/* つなぐ先の一覧(先のページへのリンク)。1 行の並びなので地に置く。
+ * いまのページの先は左の縦線と主の色の太字で示し、行は塗らない。種類は事実なので、札にせず控えた字で添える */
 #target-field {
   display: grid;
   gap: 0.125rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
+  /* Blades の nav は space-between。行は幅いっぱいに */
+  justify-content: stretch;
 }
 #target-field .target {
   position: relative;
@@ -458,20 +457,14 @@ select:focus {
   margin: 0;
   padding: 0.5rem 0.875rem;
   border-radius: var(--mado-radius);
-  cursor: pointer;
+  color: var(--mado-fg);
+  text-decoration: none;
   transition: background-color var(--mado-duration) var(--mado-ease);
 }
 #target-field .target:hover {
   background: var(--mado-hover);
 }
-/* 選ぶ印は線と字で出すので、丸いラジオは見せない(読み上げとキーボードには残す) */
-#target-field input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-#target-field .target:has(input:focus-visible) {
-  outline: 2px solid var(--mado-primary);
+#target-field .target:focus-visible {
   outline-offset: -2px;
 }
 #target-field .target::before {
@@ -484,7 +477,7 @@ select:focus {
   opacity: 0;
   transition: opacity var(--mado-duration) var(--mado-ease);
 }
-#target-field .target:has(input:checked)::before {
+#target-field .target[aria-current="page"]::before {
   opacity: 1;
 }
 #target-field .name {
@@ -492,7 +485,7 @@ select:focus {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-#target-field .target:has(input:checked) .name {
+#target-field .target[aria-current="page"] .name {
   color: var(--mado-primary-text);
   font-weight: 650;
 }
@@ -533,9 +526,11 @@ nav.bar li {
 .bar .kind {
   margin-left: 0.5rem;
 }
-.bar button {
+.bar :is(button, [role="button"]) {
   min-height: var(--mado-btn-h-sm);
   padding: 0 0.75rem;
+  /* Blades はリンクのボタンを inline-block にする。ボタンと同じく中で字を真ん中に */
+  display: inline-flex;
   font-size: 0.8125rem;
 }
 /* つないでいる印。状態の色の点と、横の名前 */
@@ -605,7 +600,7 @@ nav.bar li {
   color: var(--mado-on-video-muted);
 }
 /* .bar を足して、控えのボタン(:is(button, [type=button]).secondary)の本文の色に負けないようにする */
-.overlay.bar button {
+.overlay.bar :is(button, [role="button"]) {
   --pico-background-color: transparent;
   --pico-border-color: transparent;
   --pico-color: var(--mado-on-video);
@@ -617,7 +612,7 @@ nav.bar li {
   box-shadow: none;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.6));
 }
-.overlay.bar button:is(:hover, :focus-visible) {
+.overlay.bar :is(button, [role="button"]):is(:hover, :focus-visible) {
   background: var(--mado-on-video-hover);
 }
 .overlay.bar
@@ -638,12 +633,9 @@ nav.bar li {
 #home[hidden],
 #toolbar[hidden],
 #diag[hidden],
-#target-field[hidden],
 #amt[hidden],
-#talos[hidden],
 #sol[hidden],
-#username-field[hidden],
-#password-field[hidden] {
+#login[hidden] {
   display: none;
 }
 /* つなぐまでは場所を取らない(canvas は DOM に置いたまま) */
@@ -708,6 +700,10 @@ dialog > article > footer {
   gap: 0.5rem;
   margin-top: 1.25rem;
 }
+/* 押したボタンの value で閉じる(form method="dialog")。並びは footer のまま */
+dialog footer > form {
+  display: contents;
+}
 dialog h2 {
   margin: 0;
   font-size: 1.125rem;
@@ -771,7 +767,7 @@ dialog[open] > article {
   }
 }
 
-/* --- AMT の画面(amt/view.ts)と Talos のダッシュボード(talos/view.ts)------------------------------
+/* --- AMT の画面(amt/view.ts)と Talos のダッシュボード(pages/talos.ts)------------------------------
  * 端末がバーの下いっぱい(舞台なのでテーマにかかわらず黒い)。操作は上の常に出ているバー(.overlay.pinned) */
 #amt,
 #talos {
@@ -817,7 +813,7 @@ dialog[open] > article {
   display: none;
 }
 
-/* --- Talos のダッシュボード(talos/view.ts)-------------------------------------------------------
+/* --- Talos のダッシュボード(pages/talos.ts。中身は mado が書く)-------------------------------------------------------
  * AMT の端末と同じ黒い舞台に、Talos API から読んだ値を並べる。塗らない。強弱は順位(大きさと並ぶ順)。
  * 主の色は線(メーター)と淡い光だけ。動きは opacity(読めない間に薄くする)と transform(メーターの長さ)だけ */
 #talos-dash {
@@ -840,8 +836,9 @@ dialog[open] > article {
   transition: opacity var(--mado-duration-move) var(--mado-ease);
 }
 /* 読めない間(ノードが止まっているなど)は、最後に読めた値を薄く残す */
-#talos-dash[data-state="stale"],
-#talos-dash[data-state="loading"] {
+#talos-dash:has(
+  > #talos-stat:is([data-state="stale"], [data-state="loading"])
+) {
   opacity: 0.5;
 }
 #talos-dash h2,
@@ -886,7 +883,8 @@ dialog[open] > article {
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
 }
-/* メーターは 1px の地の線に、主の色の 2px の線と淡い光。長さは transform の scaleX(view.ts) */
+/* メーターは 1px の地の線に、主の色の 2px の線と淡い光。長さは transform の scaleX。
+ * 2 秒ごとに mado が書き直すので、前の値(--from)から今の値(--to)へ CSS の animation で動かす(Slices/DashStat.cshtml) */
 .meter .track {
   grid-column: 1 / -1;
   position: relative;
@@ -899,9 +897,18 @@ dialog[open] > article {
   inset: 0;
   background: var(--talos-line);
   box-shadow: 0 0 8px color-mix(in srgb, var(--talos-line) 55%, transparent);
-  transform: scaleX(0);
+  transform: scaleX(var(--to, 0));
   transform-origin: left center;
-  transition: transform var(--mado-duration-move) var(--mado-ease);
+  animation: meter-fill var(--mado-duration-move) var(--mado-ease);
+}
+@keyframes meter-fill {
+  from {
+    transform: scaleX(var(--from, 0));
+  }
+}
+/* 中身の入れ物は段に数えない(中の段が #talos-dash の段として並ぶ) */
+#talos-stat {
+  display: contents;
 }
 .meter .sub {
   grid-column: 1 / -1;
@@ -979,7 +986,7 @@ dialog[open] > article {
 #talos-services li::before {
   content: "";
 }
-#talos-services li[data-ok]::before {
+#talos-services li[data-health="ok"]::before {
   content: "";
   width: 0.5rem;
   height: 0.5rem;
@@ -987,12 +994,12 @@ dialog[open] > article {
   border-radius: 50%;
   background: var(--mado-ok);
 }
-#talos-services li[data-trouble]::before {
+#talos-services li[data-health="trouble"]::before {
   content: "✕";
   font-weight: 700;
   color: var(--mado-on-video-danger);
 }
-#talos-services li[data-trouble] .id {
+#talos-services li[data-health="trouble"] .id {
   font-weight: 700;
 }
 #talos-services .state,
@@ -1041,7 +1048,7 @@ dialog[open] > article {
   font-size: 0.75rem;
   line-height: 1.45;
 }
-/* 1 行ずつ(view.ts の flushLogs)。長い行は語の切れ目で折り返し、続きは字下げして次の行と見分ける */
+/* 1 行ずつ(mado の Slices/DashLog.cshtml)。長い行は語の切れ目で折り返し、続きは字下げして次の行と見分ける */
 .talos-logs pre > span {
   display: block;
   padding-left: 2em;

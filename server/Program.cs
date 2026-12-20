@@ -1,6 +1,8 @@
 // mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Windows のサービスか、Linux のコンテナ(リバースプロキシの後ろ)で動く。
 //
-//   https://<host>/             画面。web/ の RDP クライアントを tsc で書き出して exe に埋め込んである(WebAssets.cs)
+//   https://<host>/             つなぐ先の一覧。画面の HTML は Slices/(RazorSlices)が書く。つなぐ先が 1 つならその先へ回す
+//   https://<host>/rdp/<name>   RDP の先(ユーザー名とパスワードの欄と、つないだ画面)。/amt/<name> は AMT、/talos/<name> は Talos のダッシュボード
+//   https://<host>/assets/*     画面のスクリプトと CSS。web/ を tsc で書き出して exe に埋め込んである(WebAssets.cs)
 //   https://<host>/login        OIDC のログインへ
 //   https://<host>/callback     OIDC から戻ってくる口
 //   https://<host>/logout       ログアウト
@@ -12,7 +14,7 @@
 //   https://<host>/wt (UDP)     同じ中継を WebTransport(HTTP/3)で。WebTransportRelay.cs と Quic/
 //   https://<host>/api/amt/<name>/wsman  Intel AMT の WS-Man(電源)の中継。Amt.cs
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
-//   wss://<host>/ws/talos       Talos のダッシュボード(Talos API を読んで JSON で流す)。Talos.cs・TalosApi.cs・TalosTls.cs
+//   wss://<host>/ws/talos       Talos のダッシュボード(Talos API を読んで、画面の HTML を流す)。Talos.cs・TalosApi.cs・TalosTls.cs
 //   https://<host>/api/talos/<name>/shutdown|reboot  Talos の電源の操作(Talos API の Shutdown / Reboot)
 //   http://<host>/.well-known/acme-challenge/*  Let's Encrypt の確認。80 番のほかの道は https へ回す
 //   http://127.0.0.1:8788/status  この PC の中からだけ見られる状態。POST /update で更新をすぐ確かめる
@@ -24,6 +26,7 @@ using System.Security.Authentication;
 using System.Reflection;
 using Mado;
 using Mado.Quic;
+using Mado.Slices;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 
 Config config;
@@ -90,6 +93,8 @@ var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
 });
 builder.Host.UseWindowsService(o => o.ServiceName = "mado");
 builder.Logging.ClearProviders();
+// 画面(Slices/)の日本語を &#x…; にしない
+builder.Services.AddSingleton(Markup.Encoder);
 // 待ち受けるアドレス。null は全部。WebTransport も同じ
 var listenIp = config.Listen.Hostname is "::" or "0.0.0.0" or "" ? null : IPAddress.Parse(config.Listen.Hostname);
 builder.WebHost.ConfigureKestrel(k =>
@@ -232,14 +237,44 @@ app.MapGet("/logout", (HttpContext ctx) =>
     return Text(200, "ログアウトしました");
 });
 
+var wsUrl = (origin.StartsWith("https") ? "wss" : "ws") + origin[(origin.IndexOf(':'))..] + "/ws";
+string? WtUrl() => wt is { IsListening: true } ? wtUrl : null;
+string[]? StunOf() => config.Targets.Any(t => t.Kind == TargetKind.Agent) ? stun : null;
 app.MapGet("/api/session", (HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
     if (SessionOf(ctx) is not { } s) return NeedLogin();
-    var ws = (origin.StartsWith("https") ? "wss" : "ws") + origin[(origin.IndexOf(':'))..] + "/ws";
-    return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], ws, wt is { IsListening: true } ? wtUrl : null,
-        config.Targets.Any(t => t.Kind == TargetKind.Agent) ? stun : null), ApiJson.Default.SessionInfo);
+    return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], wsUrl, WtUrl(), StunOf()), ApiJson.Default.SessionInfo);
 });
+
+// 画面(Slices/)。つなぐ先ごとに URL を分ける。ログインしていなければ OIDC へ行き、戻ったら同じ URL を開く
+static string PageOf(Target t) => $"/{(t.Kind == TargetKind.Agent ? "rdp" : t.Type)}/{Uri.EscapeDataString(t.Name)}";
+// 名前の / は %2F のまま届く(Kestrel は道の %2F を戻さない)
+static string NameOf(string segment) => segment.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
+IResult Page(HttpContext ctx, Func<User, IResult> page)
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    return SessionOf(ctx) is { } user ? page(user) : Results.Redirect($"/login?to={Uri.EscapeDataString(ctx.Request.Path.ToUriComponent())}");
+}
+IResult HomeOf(User u, Target? t) => Mado.Slices.Home.Create(new HomePage(u.Name, version,
+    [.. config.Targets.Select(x => new TargetLink(x.Name, PageOf(x), x.Kind switch
+    {
+        TargetKind.Amt => "AMT・電源と SOL",
+        TargetKind.Talos => "Talos・ダッシュボード",
+        _ => "RDP",
+    }, x == t))],
+    t is null ? null : t.Kind == TargetKind.Amt ? "amt" : "rdp", t?.Name, t?.Kind == TargetKind.Agent, wsUrl, WtUrl(),
+    StunOf() is { } s ? string.Join(' ', s) : null,
+    // 保存を残してよい先(一覧に無くなった先の保存は画面が消す)
+    System.Text.Json.JsonSerializer.Serialize(config.Targets.Where(x => x.Kind != TargetKind.Talos)
+        .Select(x => new[] { x.Kind == TargetKind.Amt ? "amt" : "rdp", x.Name }).ToArray(), ApiJson.Default.StringArrayArray)));
+IResult NoTarget() => Text(404, "その接続先はありません");
+app.MapGet("/", (HttpContext ctx) => Page(ctx, u => config.Targets is [var only] ? Results.Redirect(PageOf(only)) : HomeOf(u, null)));
+app.MapGet("/rdp/{name}", (HttpContext ctx, string name) => Page(ctx, u => RdpOf(NameOf(name)) is { } t ? HomeOf(u, t) : NoTarget()));
+app.MapGet("/amt/{name}", (HttpContext ctx, string name) => Page(ctx, u => config.Amt(NameOf(name)) is { } t ? HomeOf(u, t) : NoTarget()));
+app.MapGet("/talos/{name}", (HttpContext ctx, string name) => Page(ctx, _ => config.Talos(NameOf(name)) is { Talos: { } talos } t
+    ? Mado.Slices.Talos.Create(new TalosPage(t.Name, wsUrl, TalosText.Expiry(TalosSecret.NotAfterOf(talos.Talosconfig), DateTimeOffset.UtcNow)))
+    : NoTarget()));
 
 // エージェントの先の WebRTC(docs/agent.md の「流れ」)。ブラウザの offer をエージェントへ回し、answer を返す。
 // 返すのは SDP だけで、RDP のバイトは DataChannel を通る(mado は通らない)。だめならブラウザは /wt・/ws の中継に移る
@@ -398,6 +433,8 @@ app.Map(TalosRelay.Path, async (HttpContext ctx) =>
 // ブラウザが選べるのは先の名前と操作の 2 つだけ。誰が頼んだかを残す
 var talosPowerGate = new SemaphoreSlim(1, 1);
 TalosPowerRunner runTalosPower = (talos, action, ct) => TalosPowerCommand.Run(talos, action, openTalos, log.Write, ct);
+// バーに出す文も付ける(画面は message を出すだけ)
+static TalosPowerResult Explained(TalosPower p, TalosPowerResult r) => r with { Message = TalosText.Power(p, r) };
 app.MapPost("/api/talos/{name}/{action}", async (HttpContext ctx, string name, string action) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
@@ -407,14 +444,14 @@ app.MapPost("/api/talos/{name}/{action}", async (HttpContext ctx, string name, s
     TalosPower? power = action switch { "shutdown" => TalosPower.Shutdown, "reboot" => TalosPower.Reboot, _ => null };
     if (power is not { } p) return Text(404, "その操作はありません");
     // 同時には 1 つだけ(押し間違いで続けて動かさない)
-    if (!await talosPowerGate.WaitAsync(0)) return Results.Json(new TalosPowerResult(false, "busy"), ApiJson.Default.TalosPowerResult, statusCode: 409);
+    if (!await talosPowerGate.WaitAsync(0)) return Results.Json(Explained(p, new TalosPowerResult(false, "busy")), ApiJson.Default.TalosPowerResult, statusCode: 409);
     try
     {
         log.Write($"{user.Name}: talos {action} {target.Name} (node {talos.Node}) を頼んだ");
         // ブラウザが閉じても、頼んだ操作は最後まで動かす(Talos は受け付けたらすぐ返る)
         var r = await runTalosPower(talos, p, app.Lifetime.ApplicationStopping);
         log.Write($"{user.Name}: talos {action} {target.Name} → {(r.Ok ? "受け付けた" : $"{r.Reason}{(r.Detail is null ? "" : $": {r.Detail}")}")}");
-        return Results.Json(r, ApiJson.Default.TalosPowerResult);
+        return Results.Json(Explained(p, r), ApiJson.Default.TalosPowerResult);
     }
     finally
     {
@@ -422,7 +459,7 @@ app.MapPost("/api/talos/{name}/{action}", async (HttpContext ctx, string name, s
     }
 });
 
-app.MapGet("/{**path}", async (HttpContext ctx) =>
+app.MapGet(WebAssets.Prefix + "/{**path}", async (HttpContext ctx) =>
 {
     if (!await WebAssets.TryServe(ctx)) await Text(404, "not found").ExecuteAsync(ctx);
 });

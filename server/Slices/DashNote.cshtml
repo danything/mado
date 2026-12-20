@@ -1,0 +1,3 @@
+@inherits RazorSlice<TalosNote>
+@* バーの状態の文。画面は 2 回押しと同じ道(note)で出す(pages/talos.ts) *@
+<p id="talos-status" data-note@(Markup.Attr("data-kind", Model.Kind))>@Model.Text</p>

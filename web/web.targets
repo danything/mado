@@ -1,41 +1,23 @@
 <Project>
   <!--
-    画面 (web/) を作る道具と、画面が使うもの。bun も Node も使わない。server/Mado.csproj と tests/web/Mado.Web.Tests.csproj が読む。
+    画面 (web/) を作る道具と、画面が使うもの。server/Mado.csproj と tests/web/Mado.Web.Tests.csproj が読む。
     どれもビルドのときに 1 回だけ取り、下の値 (npm の dist.integrity、GitHub のリリースの digest) と合うのを確かめてから使う。
     取ったものはリポジトリの直下の obj/vendor/ に置き、確かめた印 (verified) があれば 2 回目からは通信しない。
-      - TypeScript 7 の tsc: Go で書かれた 1 つの実行ファイル。型を確かめ、ファイルごとの ES モジュールを書き出す (束ねない)
-      - oxlint と oxfmt: lint と整形。Rust の 1 つの実行ファイル (npm のものは Node が要るので GitHub のリリースから取る)
+      - Bun: 型の確かめ (bun check)・束ねて縮める (bun build の minify)・lint (bun lint)・整形 (bun fmt)。1 つの実行ファイル。
+        ビルドの道具としてだけ使い、exe とイメージには入らない
       - xterm.js・その addon-fit・Blades CSS: 画面がそのまま読むファイルを npm の tarball から取り出す
     版は Renovate が上げ、integrity と sha256 も同じ PR で書き換える (scripts/renovate-post-upgrade.mjs。
     README の「版上げ」)。
   -->
   <PropertyGroup>
-    <!-- renovate: datasource=npm depName=typescript -->
-    <TypeScriptVersion>7.0.2</TypeScriptVersion>
-    <TypeScriptIntegrityLinuxX64>sha512-EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A==</TypeScriptIntegrityLinuxX64>
-    <TypeScriptIntegrityLinuxArm64>sha512-Qh4eU4/y3yDjnfjjyPYihMj5/ODIlmt+Bzu17OI+fiSRDW57QmU5SiN63exPRNJPKUzcc1INa1NXdrJ+MqHjUQ==</TypeScriptIntegrityLinuxArm64>
-    <TypeScriptIntegrityWin32X64>sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g==</TypeScriptIntegrityWin32X64>
-    <TypeScriptIntegrityWin32Arm64>sha512-Gyl1Vy6OsWesLzmq+EP0Fb7b4Nid5232AvcA2SFcdYreldpNtYFFofPjnt62y9hQy7VTaZp65ICJjuAQRaVcIQ==</TypeScriptIntegrityWin32Arm64>
-    <TypeScriptIntegrityDarwinX64>sha512-SZ9xZInqApNlNGc9s0W1VSsktYSOe9cFqNOIqmN1Gs8SmkjKZYFt017G4VwPxASInODuAdbTW7sXiFUf893RgA==</TypeScriptIntegrityDarwinX64>
-    <TypeScriptIntegrityDarwinArm64>sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==</TypeScriptIntegrityDarwinArm64>
-
-    <!-- renovate: datasource=github-releases depName=oxlint packageName=oxc-project/oxc extractVersion=^oxlint_v(?<version>.+)$ -->
-    <OxlintVersion>1.98.0</OxlintVersion>
-    <OxlintSha256LinuxX64>sha256:d2164b6549c2caf308ea755ca5aeab486fe7a0132e1bdc7f29d5f9423d1c559f</OxlintSha256LinuxX64>
-    <OxlintSha256LinuxArm64>sha256:4698e95af76f890d10b1f0df689eec041071329cfc71520e9d4fb358ff9f88fc</OxlintSha256LinuxArm64>
-    <OxlintSha256Win32X64>sha256:2b12e721566d7d92d8a89482f85fec7efb246b147a12274f46bed8079b67becf</OxlintSha256Win32X64>
-    <OxlintSha256Win32Arm64>sha256:dafb832072853a2d92b5694a3c55da486ed9475ea2fb799409e72391c1a05f51</OxlintSha256Win32Arm64>
-    <OxlintSha256DarwinX64>sha256:43033b146465082790cefc6cd865242f4409e1b3bcd73fb72223fea3e91a7d4e</OxlintSha256DarwinX64>
-    <OxlintSha256DarwinArm64>sha256:4502b0981bdcb2baf3742da4a360dd27698e203b71efc40356967bbb5e9297e4</OxlintSha256DarwinArm64>
-
-    <!-- renovate: datasource=github-releases depName=oxfmt packageName=oxc-project/oxc extractVersion=^oxfmt_v(?<version>.+)$ -->
-    <OxfmtVersion>0.83.0</OxfmtVersion>
-    <OxfmtSha256LinuxX64>sha256:a5c76f580e4f57e4a853af57b6d4d8a217b1be25ad1736f5887fd64b62cd7df9</OxfmtSha256LinuxX64>
-    <OxfmtSha256LinuxArm64>sha256:d5b0030d10f176c8cef7ebdab6a8c872f56e2290814cf19b05fa73a2b353ffb3</OxfmtSha256LinuxArm64>
-    <OxfmtSha256Win32X64>sha256:715a0593a448c68d691120bf3f644d0aa12ba27985e4816730e53bf48714a3fd</OxfmtSha256Win32X64>
-    <OxfmtSha256Win32Arm64>sha256:1c9d17908ecd85095fcfb20a2b7228238c1ac9531cf87394909a99d3cdfb3616</OxfmtSha256Win32Arm64>
-    <OxfmtSha256DarwinX64>sha256:182849768980b02e9e544eb5dd263f465ea3cd87579345906eb3db2c7b83bb55</OxfmtSha256DarwinX64>
-    <OxfmtSha256DarwinArm64>sha256:7586663017faa8b9183e867aeaf9641294131ecca81441b9fce422df06d9d03d</OxfmtSha256DarwinArm64>
+    <!-- renovate: datasource=github-releases depName=bun packageName=oven-sh/bun extractVersion=^bun-v(?<version>.+)$ -->
+    <BunVersion>1.5.0</BunVersion>
+    <BunSha256LinuxX64>sha256:a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e</BunSha256LinuxX64>
+    <BunSha256LinuxArm64>sha256:24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159</BunSha256LinuxArm64>
+    <BunSha256Win32X64>sha256:a0d14cdac6a3b97cb232fa0786fd371f2634241067e3e6b7f0ed73dcb3054511</BunSha256Win32X64>
+    <BunSha256Win32Arm64>sha256:57487677cf4310a3770b6eab8758611cb267a40b50df5f13eefd0bcdff2e42c5</BunSha256Win32Arm64>
+    <BunSha256DarwinX64>sha256:02fc11bf84ae4fc0ff8b63e744f4e25599a277109e144f65b0e2f491bc9e29d5</BunSha256DarwinX64>
+    <BunSha256DarwinArm64>sha256:f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67</BunSha256DarwinArm64>
 
     <!-- renovate: datasource=npm depName=@xterm/xterm -->
     <XtermVersion>6.0.0</XtermVersion>
@@ -59,43 +41,22 @@
     <_HostArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)</_HostArch>
     <_HostArch>$(_HostArch.ToLowerInvariant())</_HostArch>
     <_HostPlatform>$(_HostOs)-$(_HostArch)</_HostPlatform>
-    <_TscIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(TypeScriptIntegrityLinuxX64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(TypeScriptIntegrityLinuxArm64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_HostPlatform)' == 'win32-x64'">$(TypeScriptIntegrityWin32X64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_HostPlatform)' == 'win32-arm64'">$(TypeScriptIntegrityWin32Arm64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_HostPlatform)' == 'darwin-x64'">$(TypeScriptIntegrityDarwinX64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_HostPlatform)' == 'darwin-arm64'">$(TypeScriptIntegrityDarwinArm64)</_TscIntegrity>
-    <_OxlintIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(OxlintSha256LinuxX64)</_OxlintIntegrity>
-    <_OxlintIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(OxlintSha256LinuxArm64)</_OxlintIntegrity>
-    <_OxlintIntegrity Condition="'$(_HostPlatform)' == 'win32-x64'">$(OxlintSha256Win32X64)</_OxlintIntegrity>
-    <_OxlintIntegrity Condition="'$(_HostPlatform)' == 'win32-arm64'">$(OxlintSha256Win32Arm64)</_OxlintIntegrity>
-    <_OxlintIntegrity Condition="'$(_HostPlatform)' == 'darwin-x64'">$(OxlintSha256DarwinX64)</_OxlintIntegrity>
-    <_OxlintIntegrity Condition="'$(_HostPlatform)' == 'darwin-arm64'">$(OxlintSha256DarwinArm64)</_OxlintIntegrity>
-    <_OxfmtIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(OxfmtSha256LinuxX64)</_OxfmtIntegrity>
-    <_OxfmtIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(OxfmtSha256LinuxArm64)</_OxfmtIntegrity>
-    <_OxfmtIntegrity Condition="'$(_HostPlatform)' == 'win32-x64'">$(OxfmtSha256Win32X64)</_OxfmtIntegrity>
-    <_OxfmtIntegrity Condition="'$(_HostPlatform)' == 'win32-arm64'">$(OxfmtSha256Win32Arm64)</_OxfmtIntegrity>
-    <_OxfmtIntegrity Condition="'$(_HostPlatform)' == 'darwin-x64'">$(OxfmtSha256DarwinX64)</_OxfmtIntegrity>
-    <_OxfmtIntegrity Condition="'$(_HostPlatform)' == 'darwin-arm64'">$(OxfmtSha256DarwinArm64)</_OxfmtIntegrity>
-    <!-- oxc のリリースの名前 (Rust の target) -->
-    <_HostTriple Condition="'$(_HostArch)' == 'x64'">x86_64</_HostTriple>
-    <_HostTriple Condition="'$(_HostArch)' == 'arm64'">aarch64</_HostTriple>
-    <_HostTriple Condition="'$(_HostOs)' == 'linux'">$(_HostTriple)-unknown-linux-gnu</_HostTriple>
-    <_HostTriple Condition="'$(_HostOs)' == 'win32'">$(_HostTriple)-pc-windows-msvc</_HostTriple>
-    <_HostTriple Condition="'$(_HostOs)' == 'darwin'">$(_HostTriple)-apple-darwin</_HostTriple>
+    <_BunIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(BunSha256LinuxX64)</_BunIntegrity>
+    <_BunIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(BunSha256LinuxArm64)</_BunIntegrity>
+    <_BunIntegrity Condition="'$(_HostPlatform)' == 'win32-x64'">$(BunSha256Win32X64)</_BunIntegrity>
+    <_BunIntegrity Condition="'$(_HostPlatform)' == 'win32-arm64'">$(BunSha256Win32Arm64)</_BunIntegrity>
+    <_BunIntegrity Condition="'$(_HostPlatform)' == 'darwin-x64'">$(BunSha256DarwinX64)</_BunIntegrity>
+    <_BunIntegrity Condition="'$(_HostPlatform)' == 'darwin-arm64'">$(BunSha256DarwinArm64)</_BunIntegrity>
+    <!-- Bun のリリースの名前 (bun-<linux|windows|darwin>-<x64|aarch64>.zip) -->
+    <_BunTarget>$(_HostOs.Replace('win32', 'windows'))-$(_HostArch.Replace('arm64', 'aarch64'))</_BunTarget>
     <_ExeSuffix Condition="'$(_HostOs)' == 'win32'">.exe</_ExeSuffix>
-    <_OxcArchive Condition="'$(_HostOs)' == 'win32'">zip</_OxcArchive>
-    <_OxcArchive Condition="'$(_HostOs)' != 'win32'">tar.gz</_OxcArchive>
-    <!-- Windows では System32 の tar (bsdtar。zip も読める) を使う。Git Bash から動かしたときに GNU tar を拾わないように -->
+    <!-- Windows では System32 の tar (bsdtar) を使う。Git Bash から動かしたときに GNU tar を拾わないように -->
     <_Tar Condition="'$(_HostOs)' == 'win32'">&quot;$(SystemRoot)\System32\tar.exe&quot;</_Tar>
     <_Tar Condition="'$(_HostOs)' != 'win32'">tar</_Tar>
 
-    <_TscDir>$(_VendorDir)typescript/$(TypeScriptVersion)/$(_HostPlatform)/</_TscDir>
-    <_TscPath>$(_TscDir)package/lib/tsc$(_ExeSuffix)</_TscPath>
-    <_OxlintDir>$(_VendorDir)oxlint/$(OxlintVersion)/$(_HostPlatform)/</_OxlintDir>
-    <_OxlintPath>$(_OxlintDir)oxlint-$(_HostTriple)$(_ExeSuffix)</_OxlintPath>
-    <_OxfmtDir>$(_VendorDir)oxfmt/$(OxfmtVersion)/$(_HostPlatform)/</_OxfmtDir>
-    <_OxfmtPath>$(_OxfmtDir)oxfmt-$(_HostTriple)$(_ExeSuffix)</_OxfmtPath>
+    <_BunDir>$(_VendorDir)bun/$(BunVersion)/$(_HostPlatform)/</_BunDir>
+    <_BunPath>$(_BunDir)bun-$(_BunTarget)/bun$(_ExeSuffix)</_BunPath>
+    <_Bun>&quot;$(_BunPath)&quot;</_Bun>
     <!-- 画面が読むもの。版を名前に入れない (tsconfig.json の paths がここの型を読む) -->
     <_XtermDir>$(_VendorDir)xterm/</_XtermDir>
     <_XtermAddonFitDir>$(_VendorDir)addon-fit/</_XtermAddonFitDir>
@@ -104,51 +65,33 @@
 
   <!--
     取るもの。Integrity は npm の dist.integrity (sha512-<base64>) か GitHub のリリースの digest (sha256:<16 進>)。
-    Extract は tarball から取り出すもの、Check は取り出したあとにあるはずのファイル (消えていれば取り直す)
+    Extract は tarball から取り出すもの (zip は全部)、Check は取り出したあとにあるはずのファイル (消えていれば取り直す)
   -->
   <ItemGroup>
-    <WebTool Include="typescript" Group="build" Version="$(TypeScriptVersion)" Dir="$(_TscDir)"
-      Url="https://registry.npmjs.org/@typescript/typescript-$(_HostPlatform)/-/typescript-$(_HostPlatform)-$(TypeScriptVersion).tgz"
-      Integrity="$(_TscIntegrity)" Extract="package/lib" Check="$(_TscPath)" />
-    <WebTool Include="@xterm/xterm" Group="build" Version="$(XtermVersion)" Dir="$(_XtermDir)"
+    <WebTool Include="bun" Version="$(BunVersion)" Dir="$(_BunDir)"
+      Url="https://github.com/oven-sh/bun/releases/download/bun-v$(BunVersion)/bun-$(_BunTarget).zip"
+      Integrity="$(_BunIntegrity)" Extract="" Check="$(_BunPath)" />
+    <WebTool Include="@xterm/xterm" Version="$(XtermVersion)" Dir="$(_XtermDir)"
       Url="https://registry.npmjs.org/@xterm/xterm/-/xterm-$(XtermVersion).tgz"
       Integrity="$(XtermIntegrity)" Extract="package/lib/xterm.mjs package/css/xterm.css package/typings/xterm.d.ts package/LICENSE"
       Check="$(_XtermDir)package/lib/xterm.mjs" />
-    <WebTool Include="@xterm/addon-fit" Group="build" Version="$(XtermAddonFitVersion)" Dir="$(_XtermAddonFitDir)"
+    <WebTool Include="@xterm/addon-fit" Version="$(XtermAddonFitVersion)" Dir="$(_XtermAddonFitDir)"
       Url="https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-$(XtermAddonFitVersion).tgz"
       Integrity="$(XtermAddonFitIntegrity)" Extract="package/lib/addon-fit.mjs package/typings/addon-fit.d.ts package/LICENSE"
       Check="$(_XtermAddonFitDir)package/lib/addon-fit.mjs" />
-    <WebTool Include="@sveti/blades" Group="build" Version="$(BladesVersion)" Dir="$(_BladesDir)"
+    <WebTool Include="@sveti/blades" Version="$(BladesVersion)" Dir="$(_BladesDir)"
       Url="https://registry.npmjs.org/@sveti/blades/-/blades-$(BladesVersion).tgz"
       Integrity="$(BladesIntegrity)" Extract="package/css/blades.min.css"
       Check="$(_BladesDir)package/css/blades.min.css" />
-    <WebTool Include="oxlint" Group="lint" Version="$(OxlintVersion)" Dir="$(_OxlintDir)"
-      Url="https://github.com/oxc-project/oxc/releases/download/oxlint_v$(OxlintVersion)/oxlint-$(_HostTriple).$(_OxcArchive)"
-      Integrity="$(_OxlintIntegrity)" Extract="" Check="$(_OxlintPath)" />
-    <WebTool Include="oxfmt" Group="lint" Version="$(OxfmtVersion)" Dir="$(_OxfmtDir)"
-      Url="https://github.com/oxc-project/oxc/releases/download/oxfmt_v$(OxfmtVersion)/oxfmt-$(_HostTriple).$(_OxcArchive)"
-      Integrity="$(_OxfmtIntegrity)" Extract="" Check="$(_OxfmtPath)" />
   </ItemGroup>
 
-  <Target Name="_SelectWebBuildTools">
-    <ItemGroup>
-      <_WebFetch Include="@(WebTool)" Condition="'%(Group)' == 'build'" />
-    </ItemGroup>
-  </Target>
-
-  <Target Name="_SelectWebLintTools">
-    <ItemGroup>
-      <_WebFetch Include="@(WebTool)" Condition="'%(Group)' == 'lint'" />
-    </ItemGroup>
-  </Target>
-
-  <!-- _WebFetch の 1 つずつ (target batching)。確かめた印が無いか、取り出したものが消えていれば取り直す -->
-  <Target Name="_FetchWebTools" Outputs="%(_WebFetch.Identity)">
+  <!-- WebTool の 1 つずつ (target batching)。確かめた印が無いか、取り出したものが消えていれば取り直す -->
+  <Target Name="_FetchWebTool" Outputs="%(WebTool.Identity)">
     <PropertyGroup>
-      <_Name>%(_WebFetch.Identity)</_Name>
-      <_Dir>%(_WebFetch.Dir)</_Dir>
-      <_Url>%(_WebFetch.Url)</_Url>
-      <_Integrity>%(_WebFetch.Integrity)</_Integrity>
+      <_Name>%(WebTool.Identity)</_Name>
+      <_Dir>%(WebTool.Dir)</_Dir>
+      <_Url>%(WebTool.Url)</_Url>
+      <_Integrity>%(WebTool.Integrity)</_Integrity>
       <_Archive>$(_Dir)$([System.IO.Path]::GetFileName('$(_Url)'))</_Archive>
       <_Stamp>$(_Dir)verified</_Stamp>
       <_Verified></_Verified>
@@ -159,7 +102,7 @@
     </ReadLinesFromFile>
     <PropertyGroup>
       <_NeedFetch>false</_NeedFetch>
-      <_NeedFetch Condition="'$(_Verified)' != '$(_Integrity)' Or !Exists('%(_WebFetch.Check)')">true</_NeedFetch>
+      <_NeedFetch Condition="'$(_Verified)' != '$(_Integrity)' Or !Exists('%(WebTool.Check)')">true</_NeedFetch>
       <_HashAlgorithm Condition="$(_Integrity.StartsWith('sha512-'))">SHA512</_HashAlgorithm>
       <_HashEncoding Condition="$(_Integrity.StartsWith('sha512-'))">base64</_HashEncoding>
       <_HashPrefix Condition="$(_Integrity.StartsWith('sha512-'))">sha512-</_HashPrefix>
@@ -175,78 +118,56 @@
     <!-- 合わなければ展開する前に止める (取ったものは消す)。MSBuild の == は大文字と小文字を区別しないので 16 進の大小は気にしない -->
     <Delete Condition="$(_NeedFetch) And '$(_HashPrefix)$(_Hash)' != '$(_Integrity)'" Files="$(_Archive)" />
     <Error Condition="$(_NeedFetch) And '$(_HashPrefix)$(_Hash)' != '$(_Integrity)'" Text="$(_Name) $([System.IO.Path]::GetFileName('$(_Url)')) が合いません。取れたもの: $(_HashPrefix)$(_Hash)、web/web.targets の値: $(_Integrity)。版を上げたなら、npm の dist.integrity か GitHub のリリースの digest と取れたものが同じなのを確かめてから書き換える (README の「版上げ」)" />
-    <Exec Condition="$(_NeedFetch)" Command="$(_Tar) -xf &quot;$([System.IO.Path]::GetFileName('$(_Archive)'))&quot; %(_WebFetch.Extract)" WorkingDirectory="$(_Dir)" />
+    <!-- zip は MSBuild の Unzip で開く (GNU tar は zip を読めない)。zip は実行の印を持たないので付け直す -->
+    <Unzip Condition="$(_NeedFetch) And $(_Url.EndsWith('.zip'))" SourceFiles="$(_Archive)" DestinationFolder="$(_Dir)" />
+    <Exec Condition="$(_NeedFetch) And $(_Url.EndsWith('.zip')) And '$(_HostOs)' != 'win32'" Command="chmod +x &quot;%(WebTool.Check)&quot;" />
+    <Exec Condition="$(_NeedFetch) And !$(_Url.EndsWith('.zip'))" Command="$(_Tar) -xf &quot;$([System.IO.Path]::GetFileName('$(_Archive)'))&quot; %(WebTool.Extract)" WorkingDirectory="$(_Dir)" />
     <Delete Condition="$(_NeedFetch)" Files="$(_Archive)" />
     <WriteLinesToFile Condition="$(_NeedFetch)" File="$(_Stamp)" Lines="$(_Integrity)" Overwrite="true" />
   </Target>
 
-  <Target Name="FetchWebBuildTools" DependsOnTargets="_SelectWebBuildTools;_FetchWebTools" />
-  <Target Name="FetchWebLintTools" DependsOnTargets="_SelectWebLintTools;_FetchWebTools" />
+  <Target Name="FetchWebTools" DependsOnTargets="_FetchWebTool" />
 
   <!--
-    画面を tsc で書き出す。WebTsConfig の設定で WebOutDir に書き出し、型が合わなければ書き出さずに落ちる (noEmitOnError)。
-    WebCopyAssets が真なら、index.html・style.css と、画面が読むもの (vendor/) も置く。ソースが変わっていなければ動かさない
+    画面を書き出す。型を bun check で確かめ (合わなければ落ちる)、bun build で WebOutDir に書き出す。
+      - exe に入れるもの (server): WebEntries (ページごとの入口・Worker・style.css) を束ねて縮める (minify)。
+        共有の部分は chunk-<hash>.js に分ける (splitting)。どれも WebOutDir の直下に置く (Worker の URL が「隣の rfx.worker.js」で済むように)
+      - 試験 (tests/web): web/ の .ts を全部入口にし、web/ と同じ道に書き出す (縮めない)。共有の部分は分けるので、試験と試験の枠は同じモジュールを使う
+    WebCopyAssets が真なら、画面が読むもの (vendor/) も置く (HTML は server/Slices/ が書く)。ソースが変わっていなければ動かさない
   -->
   <ItemGroup>
-    <_WebSource Include="$(_WebRoot)**/*.ts;$(_WebRoot)index.html;$(_WebRoot)style.css;$(_WebRoot)**/tsconfig*.json;$(_RepoRoot)tsconfig.json" />
+    <_WebSource Include="$(_WebRoot)**/*.ts;$(_WebRoot)style.css;$(_RepoRoot)tsconfig.json" />
   </ItemGroup>
 
-  <Target Name="CompileWeb" DependsOnTargets="FetchWebBuildTools" Inputs="@(_WebSource);$(MSBuildThisFileFullPath);$(_TscDir)verified;$(_XtermDir)verified;$(_XtermAddonFitDir)verified;$(_BladesDir)verified" Outputs="$(WebOutDir).stamp">
-    <Error Condition="'$(WebOutDir)' == '' Or '$(WebTsConfig)' == ''" Text="WebOutDir と WebTsConfig を決めてから読む" />
+  <Target Name="CompileWeb" DependsOnTargets="FetchWebTools" Inputs="@(_WebSource);$(MSBuildThisFileFullPath);$(_BunDir)verified;$(_XtermDir)verified;$(_XtermAddonFitDir)verified;$(_BladesDir)verified" Outputs="$(WebOutDir).stamp">
+    <!-- 試験: web/ の .ts を全部入口に。共有の部分は rdp/ に置く (rdp/rfxpool.ts の Worker の URL「隣の rfx.worker.js」が合うように) -->
+    <ItemGroup Condition="'$(WebBuildAll)' == 'true'">
+      <_WebEntry Include="$(_WebRoot)**/*.ts" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(WebBuildAll)' == 'true'">
+      <WebBuildArgs>@(_WebEntry->'%(RecursiveDir)%(Filename)%(Extension)', ' ') --root=. --chunk-naming=rdp/chunk-[hash].[ext]</WebBuildArgs>
+    </PropertyGroup>
+    <Error Condition="'$(WebOutDir)' == '' Or '$(WebBuildArgs)' == ''" Text="WebOutDir と、WebBuildArgs か WebBuildAll を決めてから読む" />
     <RemoveDir Directories="$(WebOutDir)" />
-    <Exec Command="&quot;$(_TscPath)&quot; -p &quot;$(WebTsConfig)&quot; --outDir &quot;$(WebOutDir)&quot; --pretty false" />
+    <Exec Command="$(_Bun) check" WorkingDirectory="$(_RepoRoot)" />
+    <Exec Command="$(_Bun) build $(WebBuildArgs) --target=browser --format=esm --splitting --external=@xterm/xterm --external=@xterm/addon-fit --outdir=&quot;$(WebOutDir)&quot;" WorkingDirectory="$(_WebRoot)" />
     <ItemGroup Condition="'$(WebCopyAssets)' == 'true'">
-      <_WebAsset Include="$(_WebRoot)index.html;$(_WebRoot)style.css" Dest="" />
-      <_WebAsset Include="$(_XtermDir)package/lib/xterm.mjs;$(_XtermDir)package/css/xterm.css;$(_XtermAddonFitDir)package/lib/addon-fit.mjs" Dest="vendor/" />
-      <_WebAsset Include="$(_BladesDir)package/css/blades.min.css" Dest="vendor/" />
+      <_WebAsset Include="$(_XtermDir)package/lib/xterm.mjs;$(_XtermDir)package/css/xterm.css;$(_XtermAddonFitDir)package/lib/addon-fit.mjs" />
+      <_WebAsset Include="$(_BladesDir)package/css/blades.min.css" />
     </ItemGroup>
-    <Copy Condition="'$(WebCopyAssets)' == 'true'" SourceFiles="@(_WebAsset)" DestinationFiles="@(_WebAsset->'$(WebOutDir)%(Dest)%(Filename)%(Extension)')" />
-    <!--
-      束ねないので、import を 1 段ずつたどると往復が重なる。書き出したモジュールを全部 index.html の modulepreload に並べ、
-      はじめに一度に取らせる。Worker だけが使う rfx.worker.js と、開くときに読む xterm.js(vendor/)は入れない
-    -->
-    <ItemGroup Condition="'$(WebCopyAssets)' == 'true'">
-      <_WebModule Include="$(WebOutDir)**/*.js" Exclude="$(WebOutDir)rdp/rfx.worker.js" />
-    </ItemGroup>
-    <WebModulePreload Condition="'$(WebCopyAssets)' == 'true'" Index="$(WebOutDir)index.html" Modules="@(_WebModule)" />
+    <Copy Condition="'$(WebCopyAssets)' == 'true'" SourceFiles="@(_WebAsset)" DestinationFolder="$(WebOutDir)vendor/" />
 
     <ItemGroup Condition="'$(WebCompress)' == 'true'">
-      <_WebText Include="$(WebOutDir)**/*.js;$(WebOutDir)**/*.mjs;$(WebOutDir)**/*.css;$(WebOutDir)**/*.html" />
+      <_WebText Include="$(WebOutDir)**/*.js;$(WebOutDir)**/*.mjs;$(WebOutDir)**/*.css" />
     </ItemGroup>
     <WebPrecompress Condition="'$(WebCompress)' == 'true'" Files="@(_WebText)" />
     <Touch Files="$(WebOutDir).stamp" AlwaysCreate="true" />
   </Target>
 
   <!--
-    束ねも縮めもしないので、文字のファイルは Brotli (11) と gzip で縮めたものを隣に置く (x.js.br と x.js.gz)。縮めて小さくならなければ置かない。
+    文字のファイルは Brotli (11) と gzip で縮めたものを隣に置く (x.js.br と x.js.gz)。縮めて小さくならなければ置かない。
     配る側 (server/WebAssets.cs) は Accept-Encoding を見てどれかを返す。起動のときに縮めると遅いのでビルドでやる
   -->
-  <!-- index.html の <!- - modulepreload - -> の行を、Modules の modulepreload に置き換える(道は index.html からの相対) -->
-  <UsingTask TaskName="WebModulePreload" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Index ParameterType="System.String" Required="true" />
-      <Modules ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Using Namespace="System.IO" />
-      <Using Namespace="System.Linq" />
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        const string mark = "<!-- modulepreload -->";
-        var html = File.ReadAllText(Index);
-        var at = html.IndexOf(mark, StringComparison.Ordinal);
-        if (at < 0) { Log.LogError(Index + " に " + mark + " が無い"); return false; }
-        var lineStart = html.LastIndexOf('\n', at) + 1;
-        var indent = html.Substring(lineStart, at - lineStart);
-        var root = Path.GetDirectoryName(Path.GetFullPath(Index));
-        var links = Modules
-          .Select(m => m.GetMetadata("FullPath").Substring(root.Length).TrimStart('/', '\\').Replace('\\', '/'))
-          .OrderBy(p => p, StringComparer.Ordinal)
-          .Select(p => "<link rel=\"modulepreload\" href=\"./" + p + "\" />");
-        File.WriteAllText(Index, html.Substring(0, at) + string.Join("\n" + indent, links) + html.Substring(at + mark.Length));
-      ]]></Code>
-    </Task>
-  </UsingTask>
-
   <UsingTask TaskName="WebPrecompress" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
@@ -281,17 +202,17 @@
   </UsingTask>
 
   <!--
-    lint と整形。ビルドでは動かさず、次の 2 つで呼ぶ (設定はリポジトリの直下の .oxlintrc.json と .oxfmtrc.json):
+    lint と整形 (Bun の既定。設定ファイルは置かない)。ビルドでは動かさず、次の 2 つで呼ぶ:
       dotnet msbuild server/Mado.csproj -t:Lint     … 確かめるだけ (CI。lint の指摘か整形の差分があれば落ちる)
       dotnet msbuild server/Mado.csproj -t:Format   … 直せるものを直して書き戻す
   -->
-  <Target Name="Lint" DependsOnTargets="FetchWebLintTools">
-    <Exec Command="&quot;$(_OxlintPath)&quot; " WorkingDirectory="$(_RepoRoot)" />
-    <Exec Command="&quot;$(_OxfmtPath)&quot; --check" WorkingDirectory="$(_RepoRoot)" />
+  <Target Name="Lint" DependsOnTargets="FetchWebTools">
+    <Exec Command="$(_Bun) lint" WorkingDirectory="$(_RepoRoot)" />
+    <Exec Command="$(_Bun) fmt --check" WorkingDirectory="$(_RepoRoot)" />
   </Target>
 
-  <Target Name="Format" DependsOnTargets="FetchWebLintTools">
-    <Exec Command="&quot;$(_OxlintPath)&quot; --fix" WorkingDirectory="$(_RepoRoot)" />
-    <Exec Command="&quot;$(_OxfmtPath)&quot; --write" WorkingDirectory="$(_RepoRoot)" />
+  <Target Name="Format" DependsOnTargets="FetchWebTools">
+    <Exec Command="$(_Bun) lint --fix" WorkingDirectory="$(_RepoRoot)" />
+    <Exec Command="$(_Bun) fmt" WorkingDirectory="$(_RepoRoot)" />
   </Target>
 </Project>

@@ -105,13 +105,13 @@ public class WebTransportTests
         }
         """;
 
-    // 本物のクライアント(web/rdp の openTransport と RDCleanPath)。mado が配っている /rdp/*.js をそのまま読む。
+    // 本物のクライアント(web/rdp の openTransport と RDCleanPath)。試験も入れて書き出した web/ を /__e2e/ に route で置いて読む(mado が配るものは束ねてある)。
     // xrdp は NLA が無いので、TLS も選べる要求にする
     const string ClientScript = """
         async ({ token, wt }) => {
-          const { openTransport } = await import("/rdp/connect.js");
-          const cleanpath = await import("/rdp/rdcleanpath.js");
-          const x224 = await import("/rdp/x224.js");
+          const { openTransport } = await import("/__e2e/rdp/connect.js");
+          const cleanpath = await import("/__e2e/rdp/rdcleanpath.js");
+          const x224 = await import("/__e2e/rdp/x224.js");
           const logs = [];
           const { stream, kind } = await openTransport({ url: "wss://mado.test/ws", wt, token, onLog: (l) => logs.push(l) });
           stream.write(cleanpath.request(x224.connectionRequest(x224.PROTOCOL.SSL | x224.PROTOCOL.HYBRID), token, "xrdp"));
@@ -149,6 +149,7 @@ public class WebTransportTests
         var page = await context.NewPageAsync();
         page.Console += (_, m) => Console.WriteLine($"[console] {m.Text}");
         await page.RouteAsync($"{Origin}/e2e", r => r.FulfillAsync(new() { ContentType = "text/html", Body = "<!doctype html><title>e2e</title>" }));
+        await page.RouteAsync($"{Origin}/__e2e/**", E2E.ServeWeb("/__e2e"));
         await page.RouteAsync("https://evil.test/e2e", r => r.FulfillAsync(new() { ContentType = "text/html", Body = "<!doctype html><title>evil</title>" }));
         await page.GotoAsync($"{Origin}/e2e");
         return (browser, page);
@@ -287,10 +288,10 @@ public class WebTransportTests
     // strip なら /api/rtc の offer と answer から候補を消し、DataChannel が開かないようにする(P2P が通らない回線の代わり)
     const string RtcClientScript = """
         async ({ token, target, strip }) => {
-          const { openTransport } = await import("/rdp/connect.js");
-          const cleanpath = await import("/rdp/rdcleanpath.js");
-          const x224 = await import("/rdp/x224.js");
-          const mcs = await import("/rdp/mcs.js");
+          const { openTransport } = await import("/__e2e/rdp/connect.js");
+          const cleanpath = await import("/__e2e/rdp/rdcleanpath.js");
+          const x224 = await import("/__e2e/rdp/x224.js");
+          const mcs = await import("/__e2e/rdp/mcs.js");
           const info = await (await fetch("/api/session")).json();
           const orig = window.fetch;
           if (strip) {

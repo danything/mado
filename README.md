@@ -33,17 +33,17 @@ mado はログインの確認と、ブラウザと RDP サーバーの間の中�
 
 ## 構成
 
-| ディレクトリ     | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/`        | .NET 11 の Native AOT。Kestrel(`CreateSlimBuilder`)を `UseWindowsService` でサービスにしている。ASP.NET Core の OIDC は AOT で使えないので、OIDC・ACME・DER・RDCleanPath は自前で書いた。WebTransport(HTTP/3、QPACK)も自前で、msquic を直接呼ぶ(`server/Quic/`)。Talos API の gRPC・protobuf も自前で、Linux の mTLS は libssl を直接呼ぶ(Ed25519 の鍵のため。`server/TalosTls.cs`)。外部パッケージは `Microsoft.Extensions.Hosting.WindowsServices` と msquic(`Microsoft.Native.Quic.MsQuic.Schannel`)だけ |
-| `web/`           | 画面。TypeScript と [Blades CSS](https://blades.dev/)。見た目と言葉の決まりは [docs/design.md](docs/design.md)。RDP クライアントは `web/rdp/`(詳しくは [docs/rdp-client.md](docs/rdp-client.md))、AMT は `web/amt/`(SOL の端末は xterm.js。[docs/amt.md](docs/amt.md))、Talos のダッシュボードは `web/talos/`(端末ではなく、値を並べる画面。[docs/talos.md](docs/talos.md))。TypeScript 7 の tsc でファイルごとに書き出して exe に埋め込む(`web/web.targets`)                                               |
-| `agent/`         | エージェント(`mado-agent.exe`、Native AOT、Windows のサービス)。mado から届かない PC に入れ、mado へ外向きにつないで RDP を中継する(下の「エージェント」、[docs/agent.md](docs/agent.md))。中継は server の `Relay.cs` を使う                                                                                                                                                                                                                                                                               |
-| `tray/`          | タスクトレイ(`mado-tray.exe`、Native AOT)。WinForms は AOT で使えないので `Shell_NotifyIcon` を直接呼ぶ。サインイン時に起動する                                                                                                                                                                                                                                                                                                                                                                             |
-| `installer/`     | MSI(WiX v5)。サービスの登録、`msquic.dll`、トレイの自動起動、ファイアウォール(TCP 80 / 443、UDP 443)、`C:\ProgramData\mado` の権限。エージェントは `mado-agent.wxs`                                                                                                                                                                                                                                                                                                                                         |
-| `Dockerfile`     | Linux のコンテナのイメージ(`ghcr.io/danything/mado`。下の「コンテナで動かす」)                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `tools/wt-e2e/`  | WebTransport とエージェントの試験。Linux のコンテナで mado・エージェント・xrdp を動かし、headless の Chromium でつなぐ(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                                  |
-| `tools/amt-e2e/` | AMT の試験。Linux のコンテナで mado と偽の AMT を動かし、電源と SOL を試す。Talos のダッシュボードと電源の操作は、試験の側が立てる偽の Talos API(gRPC、mTLS)を読む(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                      |
-| `tests/`         | 試験(MSTest)。`tests/` は server、`tests/web` は画面(Chromium)、`tests/e2e` は上の 2 つのコンテナの試験(Playwright for .NET)                                                                                                                                                                                                                                                                                                                                                                                |
+| ディレクトリ     | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/`        | .NET 11 の Native AOT。Kestrel(`CreateSlimBuilder`)を `UseWindowsService` でサービスにしている。ASP.NET Core の OIDC は AOT で使えないので、OIDC・ACME・DER・RDCleanPath は自前で書いた。WebTransport(HTTP/3、QPACK)も自前で、msquic を直接呼ぶ(`server/Quic/`)。Talos API の gRPC・protobuf も自前で、Linux の mTLS は libssl を直接呼ぶ(Ed25519 の鍵のため。`server/TalosTls.cs`)。画面の HTML は RazorSlices(`server/Slices/`)。外部パッケージは `Microsoft.Extensions.Hosting.WindowsServices`・msquic(`Microsoft.Native.Quic.MsQuic.Schannel`)・RazorSlices だけ |
+| `web/`           | 画面。TypeScript と [Blades CSS](https://blades.dev/)。見た目と言葉の決まりは [docs/design.md](docs/design.md)。RDP クライアントは `web/rdp/`(詳しくは [docs/rdp-client.md](docs/rdp-client.md))、AMT は `web/amt/`(SOL の端末は xterm.js。[docs/amt.md](docs/amt.md))、Talos のダッシュボードは mado が書く HTML(`server/Slices/`、動きは `web/pages/talos.ts`。[docs/talos.md](docs/talos.md))。bun で型を確かめ、ページごとに束ねて縮めて exe に埋め込む(`web/web.targets`)                                                                                        |
+| `agent/`         | エージェント(`mado-agent.exe`、Native AOT、Windows のサービス)。mado から届かない PC に入れ、mado へ外向きにつないで RDP を中継する(下の「エージェント」、[docs/agent.md](docs/agent.md))。中継は server の `Relay.cs` を使う                                                                                                                                                                                                                                                                                                                                         |
+| `tray/`          | タスクトレイ(`mado-tray.exe`、Native AOT)。WinForms は AOT で使えないので `Shell_NotifyIcon` を直接呼ぶ。サインイン時に起動する                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `installer/`     | MSI(WiX v5)。サービスの登録、`msquic.dll`、トレイの自動起動、ファイアウォール(TCP 80 / 443、UDP 443)、`C:\ProgramData\mado` の権限。エージェントは `mado-agent.wxs`                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `Dockerfile`     | Linux のコンテナのイメージ(`ghcr.io/danything/mado`。下の「コンテナで動かす」)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `tools/wt-e2e/`  | WebTransport とエージェントの試験。Linux のコンテナで mado・エージェント・xrdp を動かし、headless の Chromium でつなぐ(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `tools/amt-e2e/` | AMT の試験。Linux のコンテナで mado と偽の AMT を動かし、電源と SOL を試す。Talos のダッシュボードと電源の操作は、試験の側が立てる偽の Talos API(gRPC、mTLS)を読む(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                                                |
+| `tests/`         | 試験(MSTest)。`tests/` は server、`tests/web` は画面(Chromium)、`tests/e2e` は上の 2 つのコンテナの試験(Playwright for .NET)                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 RDP サーバーとの TLS は `SslStream`(SChannel)なので、RDP の自己署名証明書でもつながる(証明書はブラウザが確かめる)。TLS はブラウザ側も RDP 側も 1.2 以上だけを使う(WebTransport の QUIC は 1.3)。
 
@@ -164,23 +164,24 @@ Linux のコンテナで、TLS を受けるリバースプロキシ(Kubernetes �
 
 ## 開発
 
-要るのは .NET だけ(bun も Node も使わない)。
+要るのは .NET だけ(Bun はビルドが取ってきて使う。手で入れなくてよい)。
 
 ```sh
 dotnet run --project tests/Mado.Tests.csproj   # テスト(MSTest)。server のビルドで画面も書き出す(型が合わなければ落ちる)
 dotnet run --project tests/web/Mado.Web.Tests.csproj   # 画面の試験(web/**/*.test.ts)を Chromium で
 dotnet run --project server/Mado.csproj -- --config mado.dev.json   # "tls": "off" なら http で試せる
 dotnet run tray/make-icon.cs tray/mado.ico   # アイコンを作り直す
-dotnet msbuild server/Mado.csproj -t:Lint     # oxlint と oxfmt --check。直すのは -t:Format
+dotnet msbuild server/Mado.csproj -t:Lint     # bun lint と bun fmt --check。直すのは -t:Format
 ```
 
-- 画面は server のビルドのときに TypeScript 7 の tsc で型を確かめ、ファイルごとの ES モジュールに書き出して exe に埋め込む(束ねない。`web/web.targets` の `CompileWeb`)。
-  入口は `web/app.ts` と `web/rdp/rfx.worker.ts` で、そこから import をたどれるものだけが入る(`web/tsconfig.build.json`)。import は `./x.ts` と書き、tsc が `./x.js` に直す。
-  xterm.js は `index.html` の import map で `vendor/` を指す。名前に内容のハッシュが入らないので、`server/WebAssets.cs` は ETag で毎回確かめさせ(`no-cache`)、ビルドで縮めた Brotli と gzip を返す
+- 画面の HTML は mado が書く(`server/Slices/` の RazorSlices。.cshtml はビルドで C# になるので Native AOT で動く)。ページは `/`(つなぐ先の一覧)・`/rdp/<名前>`・`/amt/<名前>`・`/talos/<名前>`。
+- 画面の動き(RDP と AMT のクライアント・パスワードの保存・証明書の確かめ・Talos の電源の 2 回押し)は TypeScript で、ページごとに `web/pages/` の入口を `<script type="module">` 1 つで読む。
+  server のビルドのときに `bun check` で型を確かめ、`bun build --minify` で入口ごとに束ねて縮め(共有の部分は `chunk-<hash>.js`)、CSS も縮めて exe に埋め込む(`web/web.targets` の `CompileWeb`)。
+  配るのは `/assets/` の下。xterm.js はページの import map で `vendor/` を指す。入口の名前に内容のハッシュが入らないので、`server/WebAssets.cs` は ETag で毎回確かめさせ(`no-cache`)、ビルドで縮めた Brotli と gzip を返す。共有の chunk はページが `modulepreload` で先に取らせる
 - 画面の試験は `web/testing.ts`(`bun:test` と同じ形の小さな枠)で書き、`tests/web` が試験ごと書き出して Playwright の Chromium で開く。試験 1 つが MSTest の試験 1 つになる。
   初めて動かす前に Chromium を入れる: `pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install chromium`(Linux で足りないライブラリも入れるなら `install --with-deps chromium`)。
   入れずに試すなら `MADO_BROWSER_CHANNEL=msedge` で入っている Edge を使う
-- 書き方は oxfmt(Prettier と同じ形、80 桁。`.oxfmtrc.json`)、lint は oxlint(`.oxlintrc.json`)
+- 書き方は bun fmt、lint は bun lint(どちらも Bun の既定。設定は `bunfig.toml` の整形しないものだけ)
 
 リリースは `v1.2.3` の形のタグを push すると自動で行う(`git tag v1.2.3 && git push origin v1.2.3`)。版の数字はタグから取るので、csproj は書き換えない。main に入っているコミットに打ったタグだけを出す(`release.yml`)。
 
@@ -192,12 +193,11 @@ exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-lat
 ビルドと lint は、使う道具と画面が読むものをそのときに 1 回だけ取り、`web/web.targets` に書いた値と合うのを確かめてから使う(合わなければ展開する前に止まる)。
 取ったものはリポジトリの直下の `obj/vendor/` に置き、確かめた印があれば 2 回目からは通信しない。
 
-| もの                | 取る先                                     | 確かめる値                  | 使うところ                                     |
-| ------------------- | ------------------------------------------ | --------------------------- | ---------------------------------------------- |
-| TypeScript 7 の tsc | npm の `@typescript/typescript-<OS>-<CPU>` | `dist.integrity`(sha512)    | 型の確かめと書き出し(Go の 1 つの実行ファイル) |
-| xterm.js・addon-fit | npm の `@xterm/xterm`・`@xterm/addon-fit`  | `dist.integrity`(sha512)    | SOL の端末(`vendor/`)                          |
-| Blades CSS          | npm の `@sveti/blades`                     | `dist.integrity`(sha512)    | 画面の土台の CSS(`vendor/blades.min.css`)      |
-| oxlint・oxfmt       | GitHub の `oxc-project/oxc` のリリース     | リリースの `digest`(sha256) | lint と整形(npm のものは Node が要るので)      |
+| もの                | 取る先                                    | 確かめる値                  | 使うところ                                               |
+| ------------------- | ----------------------------------------- | --------------------------- | -------------------------------------------------------- |
+| Bun                 | GitHub の `oven-sh/bun` のリリース        | リリースの `digest`(sha256) | 型・束ね・lint・整形(ビルドの道具だけ。exe には入らない) |
+| xterm.js・addon-fit | npm の `@xterm/xterm`・`@xterm/addon-fit` | `dist.integrity`(sha512)    | SOL の端末(`vendor/`)                                    |
+| Blades CSS          | npm の `@sveti/blades`                    | `dist.integrity`(sha512)    | 画面の土台の CSS(`vendor/blades.min.css`)                |
 
 #### 版上げ
 
@@ -206,8 +206,7 @@ exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-lat
 `deploy/renovate/renovate.yaml` の `RENOVATE_ALLOWED_COMMANDS`)。ビルドと lint はその値と取ったファイルを照らす。手で直すときも同じスクリプトを動かす(`node scripts/renovate-post-upgrade.mjs`)。
 libdatachannel は CI で Windows の DataChannel を動かさないので自動ではマージしない(e2e を手元で通してから入れる)。
 
-- 使うのは x86_64 と aarch64 の `unknown-linux-gnu`・`pc-windows-msvc`・`apple-darwin`
-- oxlint と oxfmt の `$schema`(`.oxlintrc.json`・`.oxfmtrc.json`)は main を指すので書き換えない。新しい規則に引っかかったものを直す
+- 使うのは x64 と aarch64 の Linux・Windows・macOS(`bun-<os>-<arch>.zip`)
 
 ## ライセンス
 

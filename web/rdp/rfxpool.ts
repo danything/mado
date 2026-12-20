@@ -96,7 +96,7 @@ class WorkerPool implements TilePool {
   /** Worker を作れなければ例外を投げる */
   constructor(size: number) {
     for (let i = 0; i < size; i++) {
-      // tsc が書き出した隣の rfx.worker.js(import の .ts は tsc が .js に直すが、URL の文字列は直さない)
+      // 隣の rfx.worker.js(bun build はこのモジュールと Worker を同じ場所に書き出す。web/web.targets)
       const url = new URL("./rfx.worker.js", import.meta.url);
       const worker = new Worker(url, { type: "module" });
       const slot: Slot = { worker, busy: 0 };
