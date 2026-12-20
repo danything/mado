@@ -46,8 +46,9 @@ internal sealed record WsmanResponse(int Status, string? Authenticate, string? C
 /// <summary>
 /// WS-Man の SOAP を、決まった AMT の /wsman にだけ送る。本文は見ない(電源の操作をログに残すときだけ読む)。
 /// Authorization はブラウザが計算した Digest をそのまま付け、AMT の WWW-Authenticate はそのまま返す。
+/// 中からの道(docs/amt-local.md)では、HTTP の接続をエージェントの中継(openInside が返す流れ)の上に張る。宛先はエージェントが決める。
 /// </summary>
-internal sealed class AmtWsman : IDisposable
+internal sealed class AmtWsman(Func<string, CancellationToken, Task<Stream>>? openInside = null) : IDisposable
 {
     /// <summary>要求の本文の上限。電源の操作や列挙の SOAP は数 KB</summary>
     public const int MaxRequest = 64 * 1024;
@@ -55,15 +56,35 @@ internal sealed class AmtWsman : IDisposable
     public const int MaxResponse = 4 * 1024 * 1024;
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
-    // つなぐ先ごとに口を分ける。TLS の証明書の確かめ方(指紋)が先ごとに違うため
-    readonly Dictionary<string, HttpMessageInvoker> _clients = new(StringComparer.Ordinal);
+    // つなぐ先と道ごとに口を分ける。TLS の証明書の確かめ方(指紋)が先ごとに違い、中からは接続の作り方が違うため
+    readonly Dictionary<(string, AmtRoute), HttpMessageInvoker> _clients = [];
     readonly Lock _gate = new();
 
-    HttpMessageInvoker ClientFor(Target t)
+    HttpMessageInvoker ClientFor(Target t, AmtRoute route)
     {
         lock (_gate)
         {
-            if (_clients.TryGetValue(t.Name, out var c)) return c;
+            if (_clients.TryGetValue((t.Name, route), out var c)) return c;
+            if (route == AmtRoute.Inside)
+            {
+                var open = openInside ?? throw new InvalidOperationException("中からの道が無い");
+                var machine = t.Machine ?? throw new ArgumentException("machine の無い AMT の先", nameof(t));
+                c = new HttpMessageInvoker(new SocketsHttpHandler
+                {
+                    UseProxy = false,
+                    UseCookies = false,
+                    AllowAutoRedirect = false,
+                    Credentials = null,
+                    // エージェントは ME に 1 本ずつつなぐ
+                    MaxConnectionsPerServer = 1,
+                    // 待つのは AgentHub の RelayWait(10 秒)。ここは長めにして先に切らない
+                    ConnectTimeout = TimeSpan.FromSeconds(20),
+                    PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+                    ConnectCallback = async (_, ct) => await open(machine, ct),
+                }, disposeHandler: true);
+                _clients[(t.Name, route)] = c;
+                return c;
+            }
             var handler = new SocketsHttpHandler
             {
                 UseProxy = false,
@@ -78,22 +99,26 @@ internal sealed class AmtWsman : IDisposable
                 },
             };
             c = new HttpMessageInvoker(handler, disposeHandler: true);
-            _clients[t.Name] = c;
+            _clients[(t.Name, route)] = c;
             return c;
         }
     }
 
-    public async Task<WsmanResponse> Send(Target t, string? authorization, string? contentType, byte[] body, CancellationToken ct)
+    /// <summary>route は Outside(LAN で AMT へ)か Inside(エージェント経由で ME の 16992 へ。いつも http)</summary>
+    public async Task<WsmanResponse> Send(Target t, AmtRoute route, string? authorization, string? contentType, byte[] body, CancellationToken ct)
     {
         if (t.Kind != TargetKind.Amt) throw new ArgumentException("AMT の先ではない", nameof(t));
+        if (route == AmtRoute.None) throw new ArgumentException("道が無い", nameof(route));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Timeout);
-        var url = $"{(t.Tls ? "https" : "http")}://{Amt.UriHost(t.Host)}:{t.Port}/wsman";
+        var url = route == AmtRoute.Inside
+            ? $"http://localhost:{AgentProtocol.AmtPort}/wsman"
+            : $"{(t.Tls ? "https" : "http")}://{Amt.UriHost(t.Host)}:{t.Port}/wsman";
         using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(body) };
         req.Content.Headers.ContentType = MediaTypeHeaderValue.TryParse(contentType, out var type)
             ? type : new MediaTypeHeaderValue("application/soap+xml") { CharSet = "utf-8" };
         if (!string.IsNullOrEmpty(authorization)) req.Headers.TryAddWithoutValidation("Authorization", authorization);
-        using var res = await ClientFor(t).SendAsync(req, timeout.Token);
+        using var res = await ClientFor(t, route).SendAsync(req, timeout.Token);
         var auth = res.Headers.WwwAuthenticate.Count > 0 ? string.Join(", ", res.Headers.GetValues("WWW-Authenticate")) : null;
         if (res.Content.Headers.ContentLength > MaxResponse) throw new HttpRequestException("AMT の返事が大きすぎる");
         await using var s = await res.Content.ReadAsStreamAsync(timeout.Token);

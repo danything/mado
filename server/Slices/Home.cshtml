@@ -10,7 +10,7 @@
 }
 @{ var amt = Model.Type == "amt"; }
 <main id="home" data-version="@Model.Version" data-ws="@Model.Ws"@Markup.Attr("data-wt", Model.Wt)@Markup.Attr("data-stun", Model.Stun)
-     @Markup.Attr("data-target", Model.Name)@Markup.Attr("data-agent", Model.Agent ? "" : null) data-logins="@Model.Logins">
+     @Markup.Attr("data-target", Model.Name)@Markup.Attr("data-agent", Model.Agent ? "" : null)@Markup.Attr("data-inside", Model.Inside ? "" : null) data-logins="@Model.Logins">
   <div class="column">
     <header class="brand">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -103,22 +103,22 @@
   <section id="amt" hidden>
     <nav class="bar overlay pinned" id="amt-bar" data-shown>
       <ul>
-        <li><strong id="amt-name">@Model.Name</strong><span class="kind">AMT</span></li>
+        <li><strong id="amt-name">@Model.Name</strong><span class="kind">@(Model.Inside ? "AMT・中から" : "AMT")</span></li>
         <li><span id="amt-state" data-on="false"></span></li>
         <li><span id="amt-status" class="note" role="status"></span></li>
       </ul>
       <ul>
         @* 電源の操作。いま使えるものだけ並べる。「電源オン」は 1 回押し、ほかは 2 回押しで確定する(amt/view.ts の pressPower) *@
         <li id="amt-actions"></li>
-        @* IDE-R: 手元の ISO を CD-ROM として見せて、そこから起動させる。選ぶと確かめる窓が出る *@
+        @* IDE-R: 手元の ISO を CD-ROM として見せて、そこから起動させる。選ぶと確かめる窓が出る。中からの道では出さない(ME が中に出さない) *@
         <li>
-          <button type="button" class="secondary" id="ider-boot">ISO から起動</button>
+          <button type="button" class="secondary" id="ider-boot"@Markup.Attr("hidden", Model.Inside ? "" : null)>ISO から起動</button>
           <input type="file" id="ider-file" accept=".iso" hidden />
         </li>
         <li><button type="button" class="secondary" id="ider-stop" hidden>IDE-R を終了</button></li>
         @* SOL・IDE-R の受け口(AMT_RedirectionService)が無効なときだけ出す *@
         <li><button type="button" class="secondary" id="amt-enable-redirection" hidden>SOL・IDE-R を有効にする</button></li>
-        <li><button type="button" class="secondary" id="amt-sol" data-amt="sol">SOL に接続</button></li>
+        <li><button type="button" class="secondary" id="amt-sol" data-amt="sol"@Markup.Attr("hidden", Model.Inside ? "" : null)>SOL に接続</button></li>
         <li><button type="button" class="secondary" data-amt="close">閉じる</button></li>
       </ul>
     </nav>

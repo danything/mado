@@ -7,6 +7,7 @@ namespace Mado;
 /// エージェントは /agent に WebSocket を張りっぱなしにし、mado からの依頼(AgentMessage のテキスト)を待つ。
 ///   - 中継の依頼 {"relay":"&lt;id&gt;"}: /agent/relay/&lt;id&gt; にもう 1 本張り、その上で RDCleanPath の中継(Relay.Run)をする
 ///   - WebRTC の offer {"rtc":{"id","sdp","stun"}}: answer を作り、同じ /agent で {"answer":{"id","sdp"}}(作れなければ "error")を返す
+///   - AMT の中継の依頼 {"amt":"&lt;id&gt;"}: /agent/relay/&lt;id&gt; にもう 1 本張り、自分の機械の ME の WS-Man(16992)とつなぐ(docs/amt-local.md)
 /// どちらも X-Mado-Agent に名前、Authorization に "Bearer &lt;鍵の base64&gt;" を付けて名乗る(AgentHub.Authenticate)
 /// </summary>
 internal static class AgentProtocol
@@ -14,7 +15,10 @@ internal static class AgentProtocol
     public const string Path = "/agent";
     public const string RelayPath = "/agent/relay/";
     public const string NameHeader = "X-Mado-Agent";
-    /// <summary>エージェントが WebRTC に答えられることを知らせるヘッダー(値は "rtc")。無ければ mado は offer を送らずに 501 で断る</summary>
+    /// <summary>
+    /// エージェントができることを知らせるヘッダー(カンマ区切り)。rtc は WebRTC に答えられる(無ければ mado は offer を送らずに 501 で断る)。
+    /// amt は自分の機械の ME に届く(無ければ mado は中からの道を使わない)
+    /// </summary>
     public const string FeaturesHeader = "X-Mado-Agent-Features";
     /// <summary>鍵の長さ(バイト)</summary>
     public const int KeyBytes = 32;
@@ -25,16 +29,19 @@ internal static class AgentProtocol
     public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
     /// <summary>/agent の 1 つのメッセージの上限(バイト)。offer と answer の SDP は候補を入れても数 KB</summary>
     public const int MaxMessage = 64 * 1024;
+    /// <summary>中からの道でエージェントがつなぐ ME の WS-Man の port(LMS の 127.0.0.1、または APF の宛先)</summary>
+    public const int AmtPort = 16992;
     /// <summary>mado が answer を待つ時間。エージェントは候補を集めるのをこれより短く切る(AgentRtc.GatherTimeout)</summary>
     public static readonly TimeSpan AnswerWait = TimeSpan.FromSeconds(15);
     /// <summary>DataChannel の名前。ブラウザはこの名前で 1 本だけ作る</summary>
     public const string RtcLabel = "rdp";
 }
 
-/// <summary>/agent で mado からエージェントへ送るもの。relay か rtc のどちらか</summary>
+/// <summary>/agent で mado からエージェントへ送るもの。relay・rtc・amt のどれか 1 つ</summary>
 internal sealed record AgentMessage(
     [property: JsonPropertyName("relay")] string? Relay = null,
-    [property: JsonPropertyName("rtc")] RtcOffer? Rtc = null);
+    [property: JsonPropertyName("rtc")] RtcOffer? Rtc = null,
+    [property: JsonPropertyName("amt")] string? Amt = null);
 
 /// <summary>ブラウザの offer(候補を全部入れたもの)と、エージェントも使う STUN</summary>
 internal sealed record RtcOffer(

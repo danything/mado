@@ -24,6 +24,8 @@ export type AmtDeps = {
   newToken: (target: string) => Promise<string>;
   /** /ws の URL。SOL と IDE-R はその隣の /ws/amt */
   ws: string;
+  /** 中からの道(エージェント経由。docs/amt-local.md)。SOL・IDE-R は無く、WS-Man だけ */
+  inside?: boolean;
 };
 
 /** 電源の操作。value は CIM の PowerState */
@@ -39,6 +41,8 @@ type PowerAction = {
   danger?: boolean;
   /** 1 回押しで実行する(two-press.ts)。動いている PC に影響しない「電源オン」だけ */
   once?: boolean;
+  /** 電源を切る。中からの道(docs/amt-local.md)では出さない(切ると道が消え、入れ直せない) */
+  off?: boolean;
 };
 
 // 電源の入れ直し(5)は強制再起動とほぼ同じで紛らわしいので出さない
@@ -51,6 +55,7 @@ export const POWER_ACTIONS: PowerAction[] = [
       "OS にシャットダウンを頼みます。OS が対応していないと何も起きません",
     whenOn: true,
     optional: true,
+    off: true,
   },
   {
     value: 14,
@@ -74,22 +79,28 @@ export const POWER_ACTIONS: PowerAction[] = [
       "電源ボタンの長押しと同じです。OS を止めずに電源を切るので、保存していないデータは失われます",
     whenOn: true,
     danger: true,
+    off: true,
   },
 ];
 
-/** いま使える操作。AMT がリクエストできる状態を挙げていればそれに従い、挙げていなければ今の電源の状態で決める */
-export function powerButtons(info: PowerInfo | undefined): PowerAction[] {
+/** いま使える操作。AMT がリクエストできる状態を挙げていればそれに従い、挙げていなければ今の電源の状態で決める。中からは電源を切る操作を除く */
+export function powerButtons(
+  info: PowerInfo | undefined,
+  inside = false,
+): PowerAction[] {
   const listed = info?.available ?? [];
   return POWER_ACTIONS.filter((a) =>
-    listed.length > 0
-      ? listed.includes(a.value)
-      : a.optional
-        ? false
-        : info?.state === undefined
-          ? true
-          : a.whenOn
-            ? isOn(info.state)
-            : !isOn(info.state),
+    inside && a.off
+      ? false
+      : listed.length > 0
+        ? listed.includes(a.value)
+        : a.optional
+          ? false
+          : info?.state === undefined
+            ? true
+            : a.whenOn
+              ? isOn(info.state)
+              : !isOn(info.state),
   );
 }
 
@@ -159,7 +170,14 @@ export class AmtView {
       this.close();
       throw e;
     }
-    if (await this.checkRedirection()) void this.connectSol();
+    const redirection = await this.checkRedirection();
+    if (this.deps.inside)
+      term.writeln(
+        gray(
+          "中から(この機械のエージェント経由)つないでいます。SOL・IDE-R は使えません(外からつなぐ mado で使えます)",
+        ),
+      );
+    else if (redirection) void this.connectSol();
     else
       term.writeln(
         gray(
@@ -200,7 +218,8 @@ export class AmtView {
     } finally {
       b.removeAttribute("aria-busy");
     }
-    if ((await this.checkRedirection()) && !this.sol) void this.connectSol();
+    if ((await this.checkRedirection()) && !this.sol && !this.deps.inside)
+      void this.connectSol();
   }
 
   /** 閉じるまで待つ */
@@ -339,7 +358,7 @@ export class AmtView {
     const power = this.power;
     if (!power) return;
     // 15 秒ごとに読み直すので、出す操作が変わったときだけ作り直す(押しかけのボタンと焦点を消さない)
-    const actions = powerButtons(this.info);
+    const actions = powerButtons(this.info, this.deps.inside);
     const shown = [...power.buttons()].map((b) => b.dataset.power).join();
     if (shown === actions.map((a) => String(a.value)).join()) return;
     if (power.pending && !actions.includes(power.pending)) power.disarm(true);

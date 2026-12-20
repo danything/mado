@@ -5,15 +5,20 @@ namespace Mado;
 /// <summary>つなぐ先の種類。RDP の PC、Intel AMT(電源と SOL)、Talos のダッシュボード(Talos API)、エージェントを入れた PC の RDP(docs/agent.md)</summary>
 internal enum TargetKind { Rdp, Amt, Talos, Agent }
 
+/// <summary>AMT にどの道でつなぐか(docs/amt-local.md)。Outside は LAN で AMT の port に、Inside はその機械のエージェント経由で、None は届かない</summary>
+internal enum AmtRoute { None, Outside, Inside }
+
 /// <summary>
 /// つなぐ先。画面で名前を選ぶ。RDP は Port が RDP の port。
 /// AMT は Port が WS-Man(16992、TLS なら 16993)で、SOL などのリダイレクトは RedirectPort(16994、TLS なら 16995)。
 /// CertSha256 は AMT に TLS でつなぐとき、証明書(leaf の DER)の SHA-256 で確かめる指紋。無ければ確かめない。
 /// Talos の先は Host が node、Port が Talos API(50000)で、Talos にダッシュボードの設定が入る(Talos.cs)。
-/// エージェントの先は Host と Port を持たず(つなぐのはエージェント)、KeySha256 がエージェントの鍵の SHA-256(AgentHub.cs)
+/// エージェントの先は Host と Port を持たず(つなぐのはエージェント)、KeySha256 がエージェントの鍵の SHA-256(AgentHub.cs)。
+/// AMT の Machine は AMT が載っている機械の名前で、中のエージェントの名前(docs/amt-local.md)。Host が空なら外からの道は無い。
+/// AMT の KeySha256 は中のエージェントの鍵(同じ名前の agent の先が無いとき)
 /// </summary>
 internal sealed record Target(string Name, string Host, int Port, TargetKind Kind = TargetKind.Rdp, bool Tls = false, string? CertSha256 = null,
-    TalosOptions? Talos = null, string? KeySha256 = null)
+    TalosOptions? Talos = null, string? KeySha256 = null, string? Machine = null)
 {
     public const int AmtHttp = 16992, AmtHttps = 16993, AmtRedirect = 16994, AmtRedirectTls = 16995, TalosApi = 50000;
 
@@ -40,8 +45,12 @@ internal sealed record Config(
     Config.UpdateOptions Update,
     int WebTransportPort = 0,
     IReadOnlyList<string>? Warnings = null,
-    IReadOnlyList<string>? Stun = null)
+    IReadOnlyList<string>? Stun = null,
+    string Machine = "")
 {
+    /// <summary>この mado が動いている機械の名前。環境変数 MADO_MACHINE、無ければ OS のホスト名(docs/amt-local.md の「担当」)</summary>
+    public static string MachineOf(string? env) => string.IsNullOrEmpty(env) ? Environment.MachineName : env;
+
     /// <summary>エージェントの先の WebRTC で、ブラウザとエージェントの両方に渡す STUN(docs/agent.md)。設定に stun が無いときの値</summary>
     public const string DefaultStun = "stun:stun.cloudflare.com:3478";
 
@@ -98,7 +107,14 @@ internal sealed record Config(
             raw.Status?.Port ?? 8788,
             new UpdateOptions(raw.Update?.Enabled ?? true, raw.Update?.CheckHours ?? 6, raw.Update?.Repo ?? "danything/mado"));
         if (config.Tls == "acme" && config.Acme.Email == "") throw new ConfigException($"{file}: acme.email が要る");
-        return config with { WebTransportPort = ReadWebTransport(raw, config, file), Warnings = warnings, Stun = ReadStun(raw, file) };
+        CheckAgentNames(config.Targets, file);
+        return config with
+        {
+            WebTransportPort = ReadWebTransport(raw, config, file),
+            Warnings = warnings,
+            Stun = ReadStun(raw, file),
+            Machine = MachineOf(Environment.GetEnvironmentVariable("MADO_MACHINE")),
+        };
     }
 
     /// <summary>
@@ -200,7 +216,8 @@ internal sealed record Config(
                 Add(ReadAgentTarget(t, at), at);
                 continue;
             }
-            if (t.KeySha256 is not null) throw new ConfigException($"{at}.key_sha256 は type が agent のときだけ");
+            if (t.KeySha256 is not null && type != "amt") throw new ConfigException($"{at}.key_sha256 は type が agent か amt のときだけ");
+            if (t.Machine is not null && type != "amt") throw new ConfigException($"{at}.machine は type が amt のときだけ");
             if (type == "talos")
             {
                 Add(ReadTalosTarget(t, at, dir, warnings), at);
@@ -208,6 +225,20 @@ internal sealed record Config(
             }
             if (t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null)
                 throw new ConfigException($"{at}: talosconfig・node・endpoints は type が talos のときだけ");
+            if (type == "amt")
+            {
+                var amt = ReadAmtTarget(t, at);
+                Add(amt, at);
+                // v0.13 の形(AMT の先の中の talos)。AMT の認証は要らないので、別の talos の先として一覧に出す
+                if (t.Talos is { } old)
+                {
+                    var talosName = $"{amt.Name} のダッシュボード";
+                    Add(TalosTarget(talosName, ReadTalos(old.Talosconfig, old.Node, old.Endpoints, old.Talosctl, $"{at}.talos", dir, warnings)), at);
+                    warnings.Add($"{at}.talos は古い形。「{talosName}」(type が talos の先)として読んだ。" +
+                        "{ \"type\": \"talos\", \"talosconfig\": …, \"node\": … } の先に書き直して(docs/talos.md)");
+                }
+                continue;
+            }
             if (string.IsNullOrEmpty(t.Host)) throw new ConfigException($"{at}.host が要る");
             var name = t.Name ?? t.Host;
             if (name == "") throw new ConfigException($"{at}.name は空でない文字列");
@@ -220,23 +251,6 @@ internal sealed record Config(
                     if (port is < 1 or > 65535) throw new ConfigException($"{at}.port は 1〜65535 の整数");
                     Add(new Target(name, t.Host, port), at);
                     break;
-                case "amt":
-                    // AMT の port は決まっている(WS-Man とリダイレクトの 2 つ)。tls で選ぶ
-                    if (t.Port is not null) throw new ConfigException($"{at}.port は書かない(AMT は tls で 16992 / 16993 を選ぶ)");
-                    var tls = t.Tls ?? false;
-                    var pin = t.CertSha256 is null ? null : NormalizeFingerprint(t.CertSha256)
-                        ?? throw new ConfigException($"{at}.cert_sha256 は SHA-256 の 16 進(64 文字。: や空白は無視する)");
-                    if (pin is not null && !tls) throw new ConfigException($"{at}.cert_sha256 は tls が true のときだけ");
-                    Add(new Target(name, t.Host, tls ? Target.AmtHttps : Target.AmtHttp, TargetKind.Amt, tls, pin), at);
-                    // v0.13 の形(AMT の先の中の talos)。AMT の認証は要らないので、別の talos の先として一覧に出す
-                    if (t.Talos is { } old)
-                    {
-                        var talosName = $"{name} のダッシュボード";
-                        Add(TalosTarget(talosName, ReadTalos(old.Talosconfig, old.Node, old.Endpoints, old.Talosctl, $"{at}.talos", dir, warnings)), at);
-                        warnings.Add($"{at}.talos は古い形。「{talosName}」(type が talos の先)として読んだ。" +
-                            "{ \"type\": \"talos\", \"talosconfig\": …, \"node\": … } の先に書き直して(docs/talos.md)");
-                    }
-                    break;
                 default:
                     throw new ConfigException($"{at}.type は rdp・amt・talos・agent のどれか");
             }
@@ -244,11 +258,56 @@ internal sealed record Config(
         return targets;
     }
 
+    /// <summary>
+    /// type が amt の先。host は外からの道(無ければ中からだけ)、machine は中のエージェントの名前。どちらかは要る。
+    /// key_sha256 は中のエージェントの鍵で、machine と一緒に書く(docs/amt-local.md)
+    /// </summary>
+    static Target ReadAmtTarget(RawTarget t, string at)
+    {
+        // AMT の port は決まっている(WS-Man とリダイレクトの 2 つ)。tls で選ぶ
+        if (t.Port is not null) throw new ConfigException($"{at}.port は書かない(AMT は tls で 16992 / 16993 を選ぶ)");
+        if (t.Machine == "") throw new ConfigException($"{at}.machine は空でない文字列");
+        if (string.IsNullOrEmpty(t.Host) && t.Machine is null) throw new ConfigException($"{at}: host か machine が要る(docs/amt-local.md)");
+        var name = t.Name ?? (string.IsNullOrEmpty(t.Host) ? t.Machine! : t.Host);
+        if (name == "") throw new ConfigException($"{at}.name は空でない文字列");
+        var tls = t.Tls ?? false;
+        var pin = t.CertSha256 is null ? null : NormalizeFingerprint(t.CertSha256)
+            ?? throw new ConfigException($"{at}.cert_sha256 は SHA-256 の 16 進(64 文字。: や空白は無視する)");
+        if (pin is not null && !tls) throw new ConfigException($"{at}.cert_sha256 は tls が true のときだけ");
+        string? key = null;
+        if (t.KeySha256 is not null)
+        {
+            if (t.Machine is null) throw new ConfigException($"{at}.key_sha256 は machine と一緒に書く(中のエージェントの鍵)");
+            key = NormalizeFingerprint(t.KeySha256) ?? throw new ConfigException($"{at}.key_sha256 は SHA-256 の 16 進 64 文字");
+        }
+        return new Target(name, t.Host ?? "", tls ? Target.AmtHttps : Target.AmtHttp, TargetKind.Amt, tls, pin, KeySha256: key, Machine: t.Machine);
+    }
+
+    /// <summary>
+    /// エージェントの名乗りは agent の先の名前か、AMT の先の machine(鍵を書いたもの)。同じ名前に鍵が 2 つあると止める
+    /// (agent の先があれば AMT の先には書かない)
+    /// </summary>
+    static void CheckAgentNames(IReadOnlyList<Target> targets, string file)
+    {
+        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var t in targets)
+        {
+            var name = t.Kind == TargetKind.Agent ? t.Name : t is { Kind: TargetKind.Amt, KeySha256: not null } ? t.Machine! : null;
+            if (name is null) continue;
+            if (!keys.TryAdd(name, t.KeySha256!))
+                throw new ConfigException($"{file}: エージェント {name} の key_sha256 が 2 か所にある。agent の先があれば AMT の先には書かない(docs/amt-local.md)");
+        }
+        // host の無い AMT の先は中からだけなので、中のエージェントの鍵が無ければどこからも届かない
+        foreach (var t in targets)
+            if (t is { Kind: TargetKind.Amt, Host: "" } && !keys.ContainsKey(t.Machine!))
+                throw new ConfigException($"{file}: AMT の先 {t.Name} は host が無いので、key_sha256 か同じ名前の agent の先が要る(docs/amt-local.md)");
+    }
+
     /// <summary>type が agent の先。name と key_sha256(エージェントの鍵の SHA-256)だけ。つなぐ先はエージェントの 127.0.0.1 で決まる</summary>
     static Target ReadAgentTarget(RawTarget t, string at)
     {
         if (t.Host is not null || t.Port is not null || t.Tls is not null || t.CertSha256 is not null || t.Talos is not null
-            || t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null)
+            || t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null || t.Machine is not null)
             throw new ConfigException($"{at}: type が agent の先には name と key_sha256 だけを書く(port はエージェントの agent.json)");
         if (string.IsNullOrEmpty(t.Name)) throw new ConfigException($"{at}.name が要る");
         var key = t.KeySha256 is null ? null : NormalizeFingerprint(t.KeySha256);
@@ -298,6 +357,21 @@ internal sealed record Config(
 
     /// <summary>名前でエージェントの先を探す</summary>
     public Target? Agent(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind == TargetKind.Agent);
+
+    /// <summary>
+    /// /agent で名乗ってよいエージェント。agent の先か、AMT の先の machine(鍵を書いたもの)。
+    /// AMT の中だけのエージェントは、名前が machine で種類が agent の Target として返す(一覧には出さない)
+    /// </summary>
+    public Target? AgentIdentity(string? name) => Agent(name)
+        ?? (Targets.FirstOrDefault(t => t is { Kind: TargetKind.Amt, KeySha256: not null } && t.Machine == name) is { } amt
+            ? new Target(amt.Machine!, "", 0, TargetKind.Agent, KeySha256: amt.KeySha256)
+            : null);
+
+    /// <summary>AMT の先に使う道(docs/amt-local.md の「担当」)。hasAmt は machine のエージェントが ME に届くと言ってつながっているか</summary>
+    public AmtRoute RouteOf(Target amt, Func<string, bool> hasAmt) =>
+        amt.Host != "" && !string.Equals(amt.Machine, Machine, StringComparison.OrdinalIgnoreCase) ? AmtRoute.Outside
+        : amt.Machine is { } m && hasAmt(m) ? AmtRoute.Inside
+        : AmtRoute.None;
 
     /// <summary>名前で AMT のつなぐ先を探す。RDP の先や無い名前は null</summary>
     public Target? Amt(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind == TargetKind.Amt);
@@ -380,8 +454,10 @@ internal sealed record Config(
         public List<string>? Endpoints { get; set; }
         /// <summary>v0.18 までの talosctl の場所。今は使わず、書いてあれば知らせる</summary>
         public string? Talosctl { get; set; }
-        /// <summary>agent だけ。エージェントの鍵の SHA-256(16 進)</summary>
+        /// <summary>agent と amt。エージェントの鍵の SHA-256(16 進)。amt では中のエージェントのもの</summary>
         public string? KeySha256 { get; set; }
+        /// <summary>amt だけ。AMT が載っている機械の名前(中のエージェントの名前)</summary>
+        public string? Machine { get; set; }
     }
     /// <summary>v0.13 の targets[].talos</summary>
     internal sealed class RawTalos

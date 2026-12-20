@@ -45,7 +45,7 @@ var logDir = Path.Combine(Path.GetDirectoryName(config.File)!, "logs");
 var log = new FileLog(OperatingSystem.IsWindows() ? Path.Combine(logDir, "mado.log") : null);
 var version = "v" + (typeof(Config).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
     .Split('+')[0] ?? "0.0.0");
-log.Write($"mado {version}: {config.File} を読んだ({config.Host}、つなぐ先 {string.Join(' ', config.Targets.Select(t => t.Kind == TargetKind.Agent ? $"{t.Name}=agent" : $"{t.Name}={t.Type}:{t.Host}:{t.Port}"))})");
+log.Write($"mado {version}: {config.File} を読んだ({config.Host}、機械 {config.Machine}、つなぐ先 {string.Join(' ', config.Targets.Select(t => t.Kind == TargetKind.Agent ? $"{t.Name}=agent" : $"{t.Name}={t.Type}:{t.Host}:{t.Port}{(t.Machine is null ? "" : $"@{t.Machine}")}"))})");
 
 foreach (var w in config.Warnings ?? [])
     log.Write($"注意: {w}");
@@ -132,9 +132,11 @@ CookieOptions Cookie(int maxAge) => new()
 // RDP の中継(/ws、/wt)は RDP とエージェントの先だけ、AMT の中継は AMT の先だけ、/ws/talos は Talos の先だけにつなぐ
 Target? RdpOf(string? name) => config.Rdp(name);
 // エージェントの先は、中継をエージェントへ回す。WebRTC の offer もエージェントへ回す(STUN は両側に同じものを渡す)
-var agents = new AgentHub(config.Agent, log.Write);
+var agents = new AgentHub(config.AgentIdentity, log.Write);
 string[] stun = [.. config.Stun ?? [Config.DefaultStun]];
-var wsman = new AmtWsman();
+var wsman = new AmtWsman(agents.OpenAmt);
+// AMT の先に使う道(docs/amt-local.md の「担当」)。開くたびに、この mado の機械とエージェントの今で決める
+AmtRoute RouteOf(Target amt) => config.RouteOf(amt, agents.HasAmt);
 app.Lifetime.ApplicationStopping.Register(wsman.Dispose);
 
 // 画面に出すつなぐ先。Talos のダッシュボードの先には、talosconfig の期限も付ける。
@@ -247,6 +249,8 @@ app.MapGet("/api/session", (HttpContext ctx) =>
     return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], wsUrl, WtUrl(), StunOf()), ApiJson.Default.SessionInfo);
 });
 
+// 中からの道の失敗は、HttpClient の包みの中の理由(エージェントが閉じた理由など)を出す
+static string Innermost(Exception e) => e.InnerException is { } inner ? Innermost(inner) : e.Message;
 // 画面(Slices/)。つなぐ先ごとに URL を分ける。ログインしていなければ OIDC へ行き、戻ったら同じ URL を開く
 static string PageOf(Target t) => $"/{(t.Kind == TargetKind.Agent ? "rdp" : t.Type)}/{Uri.EscapeDataString(t.Name)}";
 // 名前の / は %2F のまま届く(Kestrel は道の %2F を戻さない)
@@ -267,7 +271,9 @@ IResult HomeOf(User u, Target? t) => Mado.Slices.Home.Create(new HomePage(u.Name
     StunOf() is { } s ? string.Join(' ', s) : null,
     // 保存を残してよい先(一覧に無くなった先の保存は画面が消す)
     System.Text.Json.JsonSerializer.Serialize(config.Targets.Where(x => x.Kind != TargetKind.Talos)
-        .Select(x => new[] { x.Kind == TargetKind.Amt ? "amt" : "rdp", x.Name }).ToArray(), ApiJson.Default.StringArrayArray)));
+        .Select(x => new[] { x.Kind == TargetKind.Amt ? "amt" : "rdp", x.Name }).ToArray(), ApiJson.Default.StringArrayArray),
+    // 画面の道は設定だけで決める(外からに当たらなければ中から)。エージェントがつながっているかは要求のたびに見る
+    t is { Kind: TargetKind.Amt } && config.RouteOf(t, _ => true) == AmtRoute.Inside));
 IResult NoTarget() => Text(404, "その接続先はありません");
 app.MapGet("/", (HttpContext ctx) => Page(ctx, u => config.Targets is [var only] ? Results.Redirect(PageOf(only)) : HomeOf(u, null)));
 app.MapGet("/rdp/{name}", (HttpContext ctx, string name) => Page(ctx, u => RdpOf(NameOf(name)) is { } t ? HomeOf(u, t) : NoTarget()));
@@ -338,7 +344,7 @@ Target? AgentOf(HttpContext ctx)
     string? name = ctx.Request.Headers[AgentProtocol.NameHeader];
     var agent = agents.Authenticate(name, ctx.Request.Headers.Authorization);
     // 設定にある名前なら、鍵が違うことを残す(名前は設定のものなので、ログに書いてよい)
-    if (agent is null && config.Agent(name) is { } known) log.Write($"agent rejected: {known.Name}(鍵が違う)");
+    if (agent is null && config.AgentIdentity(name) is { } known) log.Write($"agent rejected: {known.Name}(鍵が違う)");
     return agent;
 }
 app.Map(AgentProtocol.Path, async (HttpContext ctx) =>
@@ -351,7 +357,7 @@ app.Map(AgentProtocol.Path, async (HttpContext ctx) =>
         KeepAliveTimeout = AgentProtocol.KeepAlive,
     });
     var features = ctx.Request.Headers[AgentProtocol.FeaturesHeader].ToString().Split(',', StringSplitOptions.TrimEntries);
-    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping, rtc: features.Contains("rtc"));
+    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping, rtc: features.Contains("rtc"), amt: features.Contains("amt"));
 });
 app.Map(AgentProtocol.RelayPath + "{id}", async (HttpContext ctx, string id) =>
 {
@@ -372,6 +378,8 @@ app.MapPost("/api/amt/{name}/wsman", async (HttpContext ctx, string name) =>
     if (ctx.Request.Headers.Origin != origin) return Text(403, "origin が違います");
     if (SessionOf(ctx) is not { } user) return NeedLogin();
     if (config.Amt(name) is not { } target) return Text(404, "その AMT はありません");
+    var route = RouteOf(target);
+    if (route == AmtRoute.None) return Text(503, "この mado からは AMT に届きません(外からの道が無く、中のエージェントもつながっていません)");
     if (ctx.Request.ContentLength > AmtWsman.MaxRequest) return Text(413, "本文が大きすぎます");
     using var ms = new MemoryStream();
     var buf = new byte[16 * 1024];
@@ -385,17 +393,18 @@ app.MapPost("/api/amt/{name}/wsman", async (HttpContext ctx, string name) =>
     WsmanResponse r;
     try
     {
-        r = await wsman.Send(target, ctx.Request.Headers.Authorization, ctx.Request.ContentType, body, ctx.RequestAborted);
+        r = await wsman.Send(target, route, ctx.Request.Headers.Authorization, ctx.Request.ContentType, body, ctx.RequestAborted);
     }
     // ブラウザが切れて取り消されたときだけは上に投げる(返す相手がいない)
     catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ctx.RequestAborted.IsCancellationRequested))
     {
-        log.Write($"{user.Name}: amt wsman {target.Name} failed: {e.Message}");
-        return Text(502, $"AMT({target.Host}:{target.Port})に接続できません: {(e is OperationCanceledException ? "時間切れです" : e.Message)}");
+        log.Write($"{user.Name}: amt wsman {target.Name} ({route}) failed: {(route == AmtRoute.Inside ? Innermost(e) : e.Message)}");
+        var where = route == AmtRoute.Inside ? $"{target.Machine} のエージェント経由" : $"{target.Host}:{target.Port}";
+        return Text(502, $"AMT({where})に接続できません: {(e is OperationCanceledException ? "時間切れです" : route == AmtRoute.Inside ? Innermost(e) : e.Message)}");
     }
     // 電源の操作は残す。Digest の 1 回目(401)は数えない
     if (r.Status != 401 && Amt.PowerRequest(body) is { } state)
-        log.Write($"{user.Name}: amt power {target.Name} PowerState={state} → {r.Status}");
+        log.Write($"{user.Name}: amt power {target.Name} ({route}) PowerState={state} → {r.Status}");
     if (r.Authenticate is not null) ctx.Response.Headers["x-amt-authenticate"] = r.Authenticate;
     ctx.Response.StatusCode = r.Status;
     ctx.Response.ContentType = r.ContentType ?? "application/octet-stream";
@@ -411,7 +420,9 @@ app.Map(AmtRelay.Path, async (HttpContext ctx) =>
     if (SessionOf(ctx) is not { } user) { await Text(401, "ログインしていません").ExecuteAsync(ctx); return; }
     if (!ctx.WebSockets.IsWebSocketRequest) { await Text(400, "WebSocket で接続してください").ExecuteAsync(ctx); return; }
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-    await AmtRelay.Serve(user.Name, new WebSocketChannel(ws), auth => tokens.Consume(auth, user.Sub) is { } t ? config.Amt(t.Target) : null,
+    // リダイレクトは外からの道だけ(ME は 16994 / 16995 を中に出さない。docs/amt-local.md)
+    await AmtRelay.Serve(user.Name, new WebSocketChannel(ws),
+        auth => tokens.Consume(auth, user.Sub) is { } t && config.Amt(t.Target) is { } a && RouteOf(a) == AmtRoute.Outside ? a : null,
         log.Write, CountSession, ctx.RequestAborted);
 });
 

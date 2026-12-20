@@ -178,6 +178,12 @@ describe("WS-Man の封筒", () => {
     expect(
       powerButtons({ state: 2, available: [] }).map((a) => a.value),
     ).toEqual([10, 8]);
+    // 中からは電源を切る操作を出さない(切ると道が消える)
+    expect(
+      powerButtons({ state: 2, available: [8, 10, 12, 14] }, true).map(
+        (a) => a.value,
+      ),
+    ).toEqual([14, 10]);
   });
 
   test("1 回押しで実行するのは電源オンだけ。動いている PC に影響する操作は 2 回押し", () => {

@@ -15,7 +15,7 @@ public class AmtTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    const string User = "admin", Pass = "P@ssw0rd!", Realm = "Digest:0123456789ABCDEF";
+    internal const string User = "admin", Pass = "P@ssw0rd!", Realm = "Digest:0123456789ABCDEF";
 
     static string Md5(string s) => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(s)));
 
@@ -29,7 +29,7 @@ public class AmtTests
     }
 
     /// <summary>試験側で Digest の応答を作る(ブラウザの web/amt/digest.ts と同じ計算)</summary>
-    static string Authorization(string nonce, string password, int nc = 1)
+    internal static string Authorization(string nonce, string password, int nc = 1)
     {
         var ncs = nc.ToString("x8");
         var resp = Md5($"{Md5($"{User}:{Realm}:{password}")}:{nonce}:{ncs}:cnonce1:auth:{Md5("POST:/wsman")}");
@@ -37,7 +37,7 @@ public class AmtTests
     }
 
     /// <summary>偽の AMT の WS-Man。1 本の接続で 1 つの要求に答える。見た Authorization と本文を残す</summary>
-    sealed class FakeAmtHttp : IDisposable
+    internal sealed class FakeAmtHttp : IDisposable
     {
         public readonly TcpListener Listener = new(IPAddress.Loopback, 0);
         public readonly string Nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -120,12 +120,12 @@ public class AmtTests
         using var amt = new FakeAmtHttp();
         using var wsman = new AmtWsman();
         var body = "<Envelope>RequestPowerStateChange_INPUT<r:PowerState>8</r:PowerState></Envelope>"u8.ToArray();
-        var first = await wsman.Send(AmtTarget(amt.Port), null, "application/soap+xml; charset=utf-8", body, CancellationToken.None);
+        var first = await wsman.Send(AmtTarget(amt.Port), AmtRoute.Outside, null, "application/soap+xml; charset=utf-8", body, CancellationToken.None);
         Assert.AreEqual(401, first.Status);
         Assert.AreEqual($"Digest realm=\"{Realm}\", nonce=\"{amt.Nonce}\", stale=\"false\", qop=\"auth\"", first.Authenticate);
 
         var auth = Authorization(amt.Nonce, Pass);
-        var ok = await wsman.Send(AmtTarget(amt.Port), auth, "application/soap+xml; charset=utf-8", body, CancellationToken.None);
+        var ok = await wsman.Send(AmtTarget(amt.Port), AmtRoute.Outside, auth, "application/soap+xml; charset=utf-8", body, CancellationToken.None);
         Assert.AreEqual(200, ok.Status);
         Assert.AreEqual("<Envelope>ok</Envelope>", Encoding.UTF8.GetString(ok.Body));
         Assert.IsNotNull(ok.ContentType);
@@ -141,7 +141,7 @@ public class AmtTests
     {
         using var amt = new FakeAmtHttp();
         using var wsman = new AmtWsman();
-        var r = await wsman.Send(AmtTarget(amt.Port), Authorization(amt.Nonce, "wrong"), null, "<x/>"u8.ToArray(), CancellationToken.None);
+        var r = await wsman.Send(AmtTarget(amt.Port), AmtRoute.Outside, Authorization(amt.Nonce, "wrong"), null, "<x/>"u8.ToArray(), CancellationToken.None);
         Assert.AreEqual(401, r.Status);
         Assert.IsNotNull(r.Authenticate);
     }
@@ -152,7 +152,7 @@ public class AmtTests
         using var amt = new FakeAmtHttp { ResponseBody = new string('x', AmtWsman.MaxResponse + 1) };
         using var wsman = new AmtWsman();
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            wsman.Send(AmtTarget(amt.Port), Authorization(amt.Nonce, Pass), null, "<x/>"u8.ToArray(), CancellationToken.None));
+            wsman.Send(AmtTarget(amt.Port), AmtRoute.Outside, Authorization(amt.Nonce, Pass), null, "<x/>"u8.ToArray(), CancellationToken.None));
     }
 
     [TestMethod]
@@ -160,7 +160,7 @@ public class AmtTests
     {
         using var wsman = new AmtWsman();
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            wsman.Send(new Target("pc", "127.0.0.1", 3389), null, null, [], CancellationToken.None));
+            wsman.Send(new Target("pc", "127.0.0.1", 3389), AmtRoute.Outside, null, null, [], CancellationToken.None));
     }
 
     [TestMethod]
