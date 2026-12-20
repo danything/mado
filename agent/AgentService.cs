@@ -157,25 +157,26 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
         {
             using var ws = Socket();
             await ws.ConnectAsync(Url(AgentProtocol.RelayPath + Uri.EscapeDataString(id)), stop);
-            await meGate.WaitAsync(stop);
+            Stream me;
+            bool gated;
             try
             {
-                Stream me;
-                try
-                {
-                    me = await OpenMe(stop);
-                }
-                catch (IOException e)
-                {
-                    log($"amt: ME に届かない: {e.Message}");
-                    await ws.CloseAsync(WebSocketCloseStatus.InternalServerError, CloseReason($"cannot reach AMT: {e.Message}"), stop);
-                    return;
-                }
+                (me, gated) = await OpenMe(stop);
+            }
+            catch (IOException e)
+            {
+                log($"amt: ME に届かない: {e.Message}");
+                // NormalClosure 以外で閉じる(mado は理由を 502 の文に出す)
+                await ws.CloseAsync(WebSocketCloseStatus.InternalServerError, CloseReason($"cannot reach AMT: {e.Message}"), stop);
+                return;
+            }
+            try
+            {
                 await using (me) await Mado.Relay.Splice(new WebSocketChannel(ws), me, stop);
             }
             finally
             {
-                meGate.Release();
+                if (gated) meGate.Release();
             }
             if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop);
@@ -194,8 +195,11 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
         }
     }
 
-    /// <summary>ME の WS-Man への口。LMS(Windows はふつうこれ)、無ければ Linux では MEI の APF</summary>
-    static async Task<Stream> OpenMe(CancellationToken stop)
+    /// <summary>
+    /// ME の WS-Man への口。LMS(Windows はふつうこれ)、無ければ Linux では MEI の APF。
+    /// MEI のときだけ LME に 1 本ずつにする(gated が true なら、使い終えたら meGate を返す)
+    /// </summary>
+    async Task<(Stream, bool)> OpenMe(CancellationToken stop)
     {
         string lms;
         var tcp = new System.Net.Sockets.TcpClient { NoDelay = true };
@@ -205,7 +209,7 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
             wait.CancelAfter(LmsConnectTimeout);
             await tcp.ConnectAsync(System.Net.IPAddress.Loopback, AgentProtocol.AmtPort, wait.Token);
             // TcpClient の NetworkStream は socket を持つ(閉じると socket も閉じる)
-            return tcp.GetStream();
+            return (tcp.GetStream(), false);
         }
         catch (Exception e) when (e is System.Net.Sockets.SocketException or OperationCanceledException && !stop.IsCancellationRequested)
         {
@@ -213,10 +217,19 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
             lms = e is OperationCanceledException ? "LMS が答えない" : "LMS が無い";
         }
         if (!OperatingSystem.IsLinux()) throw new IOException($"{lms}(127.0.0.1:{AgentProtocol.AmtPort})");
-        Mei mei;
-        try { mei = Mei.Open(); }
-        catch (IOException e) { throw new IOException($"{lms}、{e.Message}"); }
-        return await ApfStream.Open(mei, AgentProtocol.AmtPort, stop);
+        await meGate.WaitAsync(stop);
+        try
+        {
+            Mei mei;
+            try { mei = Mei.Open(); }
+            catch (IOException e) { throw new IOException($"{lms}、{e.Message}"); }
+            return (await ApfStream.Open(mei, AgentProtocol.AmtPort, stop), true);
+        }
+        catch
+        {
+            meGate.Release();
+            throw;
+        }
     }
 
     /// <summary>WebSocket の閉じる理由は 123 バイトまで。UTF-8 の文字の途中で切らない</summary>

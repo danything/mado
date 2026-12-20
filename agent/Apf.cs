@@ -162,9 +162,11 @@ internal sealed class ApfStream : Stream
                 }
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException)
+        catch (OperationCanceledException) { }
+        // 壊れたメッセージ(長さが合わないなど)も、口を閉じた理由にする。ここで止めないと読む側が待ち続ける
+        catch (Exception e)
         {
-            reason = e is OperationCanceledException ? null : e.Message;
+            reason = e.Message;
         }
         reason ??= "ME との口が閉じた";
         ended = reason;
@@ -178,7 +180,9 @@ internal sealed class ApfStream : Stream
     async Task<string?> Handle(ReadOnlyMemory<byte> m)
     {
         var s = m.Span;
-        uint U32(int at) => m.Length >= at + 4 ? BinaryPrimitives.ReadUInt32BigEndian(m.Span[at..]) : throw new IOException("APF のメッセージが短い");
+        // 長さはメッセージより長くない(負や大きすぎる値は壊れたメッセージ)
+        int Len(int at) => U32(at) is var v && v <= (uint)m.Length ? (int)v : throw new IOException("APF の長さが合わない");
+        uint U32(int at) => at >= 0 && m.Length >= at + 4 ? BinaryPrimitives.ReadUInt32BigEndian(m.Span[at..]) : throw new IOException("APF のメッセージが短い");
         switch (s[0])
         {
             case ProtocolVersion:
@@ -186,7 +190,7 @@ internal sealed class ApfStream : Stream
                 return null;
             case ServiceRequest:
             {
-                var len = (int)U32(1);
+                var len = Len(1);
                 if (s.Length < 5 + len) throw new IOException("APF のメッセージが短い");
                 var reply = new byte[5 + len];
                 reply[0] = ServiceAccept;
@@ -196,12 +200,12 @@ internal sealed class ApfStream : Stream
             }
             case GlobalRequest:
             {
-                var len = (int)U32(1);
+                var len = Len(1);
                 if (s.Length < 5 + len + 1) throw new IOException("APF のメッセージが短い");
                 var name = Encoding.ASCII.GetString(s.Slice(5, len));
                 var at = 5 + len;
                 var wantReply = s[at] != 0;
-                var addrLen = (int)U32(at + 1);
+                var addrLen = Len(at + 1);
                 var fwdPort = U32(at + 5 + addrLen);
                 if (name == "tcpip-forward")
                 {
@@ -242,7 +246,7 @@ internal sealed class ApfStream : Stream
             case ChannelData:
             {
                 if (U32(1) != OurChannel) return null;
-                var len = (int)U32(5);
+                var len = Len(5);
                 if (s.Length < 9 + len) throw new IOException("APF のメッセージが短い");
                 if (len > 0) rx.Writer.TryWrite(s.Slice(9, len).ToArray());
                 return null;
@@ -253,7 +257,7 @@ internal sealed class ApfStream : Stream
             case ChannelOpen:
             {
                 // ME から開くチャンネル(WS-Man のイベントなど)は受けない。ホストの網へ出る中継にはならない
-                var len = (int)U32(1);
+                var len = Len(1);
                 await Send(Message(ChannelOpenFailure, U32(5 + len), 1, 0, 0), stop.Token);
                 return null;
             }

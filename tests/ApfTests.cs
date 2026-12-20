@@ -132,6 +132,8 @@ public class ApfTests
         /// <summary>ME の側からチャンネルを閉じる</summary>
         public void CloseChannel() => Send(Msg(ApfStream.ChannelClose, 1));
 
+        public void SendRaw(byte[] m) => Send(m);
+
         public void Dispose() => toHost.Writer.TryComplete();
     }
 
@@ -189,6 +191,17 @@ public class ApfTests
         var me = new FakeMe(4096, 4096, [16992, 623], refuse: true);
         var e = await Assert.ThrowsExactlyAsync<IOException>(() => ApfStream.Open(me, 16992, TestContext.CancellationToken));
         Assert.Contains("断った", e.Message);
+    }
+
+    [TestMethod]
+    public async Task 壊れた長さのメッセージで口を閉じる()
+    {
+        var me = new FakeMe(4096, 4096, [16992, 623]);
+        await using var s = await ApfStream.Open(me, 16992, TestContext.CancellationToken);
+        // CHANNEL_DATA の長さが 0xFFFFFFF0(int では負)
+        me.SendRaw([ApfStream.ChannelData, 0, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xF0]);
+        var n = await s.ReadAsync(new byte[16], TestContext.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual(0, n);
     }
 
     [TestMethod]
