@@ -39,6 +39,7 @@ internal sealed class Updater(
 
     public UpdateState State { get; private set; } = new(null, false, null, null);
     /// <summary>MSI とログの場所を受けて msiexec を起動する。試験では差し替える</summary>
+    // nosemgrep: csharp_injection_rule-CommandInjection -- 動かすのは msiexec だけ。シェルを通さず、MSI は署名を確かめたものを ArgumentList で渡す
     readonly Action<string, string> launch = launch ?? ((msi, msiLog) => Process.Start(new ProcessStartInfo("msiexec.exe")
     {
         ArgumentList = { "/i", msi, "/qn", "/norestart", "/l*v", msiLog },

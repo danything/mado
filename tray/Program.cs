@@ -200,6 +200,7 @@ internal static unsafe partial class Program
         CloseHandle(mutex);
         try
         {
+            // nosemgrep: csharp_injection_rule-CommandInjection -- 自分の exe を自分が受けた引数のまま起こし直すだけ。シェルを通さない
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exePath, startArgs) { UseShellExecute = false });
         }
         catch (Exception e)

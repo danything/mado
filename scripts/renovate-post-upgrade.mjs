@@ -111,11 +111,13 @@ for (const [file, deps] of Object.entries(FILES)) {
   let xml = readFileSync(file, "utf8");
   for (const d of deps) {
     const version = xml.match(
+      // nosemgrep: javascript_dos_rule-non-literal-regexp -- d.version は上の FILES の定数
       new RegExp(`<${d.version}>([^<]+)</${d.version}>`),
     )?.[1];
     if (!version) throw new Error(`${file} に ${d.version} が無い`);
     for (const p of d.platforms ? PLATFORMS : [null]) {
       const name = p ? d.name + pascal(p) : d.name;
+      // nosemgrep: javascript_dos_rule-non-literal-regexp -- name は上の FILES の定数から作る
       const re = new RegExp(`<${name}>[^<]*</${name}>`);
       if (!re.test(xml)) throw new Error(`${file} に ${name} が無い`);
       const value = d.npm
