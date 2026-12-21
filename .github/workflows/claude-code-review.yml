@@ -4,6 +4,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+# ジョブごとに要るものだけ書く
+permissions: {}
+
 jobs:
   claude-review:
     # Draft PR と bot (renovate/dependabot) の PR はスキップ。
