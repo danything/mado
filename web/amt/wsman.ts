@@ -141,6 +141,7 @@ export const requestPowerStateChange = (
 
 /** 名前空間の接頭辞を問わず、その名前の要素の中身をすべて拾う */
 export function elements(xml: string, name: string): string[] {
+  // nosemgrep: javascript_dos_rule-non-literal-regexp -- name は呼ぶ側の定数 (WS-Man の要素名) だけ
   const re = new RegExp(
     `<(?:[\\w.-]+:)?${name}(?:\\s[^>]*)?>([^<]*)</(?:[\\w.-]+:)?${name}>`,
     "g",
@@ -273,6 +274,7 @@ export function instanceFields(
   xml: string,
   className: string,
 ): [string, string][] {
+  // nosemgrep: javascript_dos_rule-non-literal-regexp -- className は呼ぶ側の定数 (AMT のクラス名) だけ
   const m = new RegExp(
     `<(?:[\\w.-]+:)?${className}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w.-]+:)?${className}>`,
   ).exec(xml);
