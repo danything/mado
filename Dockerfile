@@ -22,6 +22,8 @@ FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled
 COPY --from=build /out/mado /app/mado
 COPY --from=build /out-agent/mado-agent /app/mado-agent
 EXPOSE 8080
+# chiseled の既定も app (uid 1654) だが、明示する (Trivy DS-0002)。Kubernetes のエージェントは securityContext で uid 0 にする (/dev/mei* が root の 0600)
+USER $APP_UID
 # 設定は /etc/mado/mado.json(Kubernetes の ConfigMap を置く)。client secret・talosconfig の場所はその中に書く。
 # Talos のダッシュボードと電源の操作は Talos API(gRPC、50000)を直接読むので、talosctl は入れない(docs/talos.md)
 ENTRYPOINT ["/app/mado", "--config", "/etc/mado/mado.json"]
