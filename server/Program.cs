@@ -202,6 +202,9 @@ app.Use(async (ctx, next) =>
     await next(ctx);
 });
 
+// 生きているかの確認(k8s の probe)。`/` はログインへ転送し、その先で IdP に問い合わせるので使わない
+app.MapGet("/healthz", () => Text(200, "ok"));
+
 app.MapGet("/login", async (HttpContext ctx) =>
 {
     var (url, pending) = await oidc.Start(Oidc.SafeReturn(ctx.Request.Query["to"]));

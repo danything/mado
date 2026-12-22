@@ -118,7 +118,7 @@ WebRTC には MSI が入れる `datachannel.dll`([libdatachannel](https://github
 
 ## コンテナで動かす
 
-Linux のコンテナで、TLS を受けるリバースプロキシ(Kubernetes の Gateway など)の後ろに置ける。イメージはリリースごとに
+Linux のコンテナで、TLS を受けるリバースプロキシ(Kubernetes の Gateway など)の後ろに置ける。生存確認は `/healthz`(ログイン不要)を見る。イメージはリリースごとに
 `ghcr.io/danything/mado:<タグ>`(linux/amd64、Native AOT、distroless(`mcr.microsoft.com/dotnet/runtime-deps:*-chiseled`)、利用者は uid 1654)。
 出どころは `gh attestation verify oci://ghcr.io/danything/mado:<タグ> --repo danything/mado` で確かめられる。
 
