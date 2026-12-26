@@ -26,8 +26,8 @@
     <XtermAddonFitVersion>0.11.0</XtermAddonFitVersion>
     <XtermAddonFitIntegrity>sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==</XtermAddonFitIntegrity>
     <!-- renovate: datasource=npm depName=@sveti/blades -->
-    <BladesVersion>3.1.4</BladesVersion>
-    <BladesIntegrity>sha512-NDTSNpDFTT8JmbeqlXqjLP3dHymdhJigHblgODLSut8pcweME3IPQh/KIJGncG7WLtdg2d0A5DN56V+sRF4isQ==</BladesIntegrity>
+    <BladesVersion>3.1.5</BladesVersion>
+    <BladesIntegrity>sha512-xwOOt8Ce588STAVhkWY53dkxPnzR1Yj/Bk/cepyVU0KuXDmKGf5WFnfWqa3JSCtXsjqs/34A+PnjnFWrFLVQpA==</BladesIntegrity>
   </PropertyGroup>
 
   <PropertyGroup>
