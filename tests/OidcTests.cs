@@ -19,13 +19,19 @@ public class OidcTests
     {
         public int JwksFetches;
         public bool JwksDown;
+        public int DiscoveryFetches;
+        public bool DiscoveryDown;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var path = req.RequestUri!.AbsolutePath;
             string body;
             if (path.EndsWith("openid-configuration"))
+            {
+                DiscoveryFetches++;
+                if (DiscoveryDown) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
                 body = $$"""{"issuer":"{{Issuer}}","authorization_endpoint":"{{Issuer}}/auth","token_endpoint":"{{Issuer}}/token","jwks_uri":"{{Issuer}}/jwks"}""";
+            }
             else if (path == "/jwks")
             {
                 if (JwksDown) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
@@ -64,6 +70,18 @@ public class OidcTests
         var claims = await oidc.Verify(Token(), "n1");
         Assert.AreEqual("u1", claims.Sub);
         Assert.IsTrue(claims.Roles!.Contains("admin"));
+    }
+
+    [TestMethod]
+    public async Task 口の一覧を先に読めばログインでは読まず_読めなければまた読む()
+    {
+        var (oidc, idp) = New();
+        idp.DiscoveryDown = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(oidc.Prefetch);
+        idp.DiscoveryDown = false;
+        await oidc.Prefetch();
+        await oidc.Start("/");
+        Assert.AreEqual(2, idp.DiscoveryFetches);
     }
 
     [TestMethod]

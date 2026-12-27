@@ -516,6 +516,13 @@ else
     log.Write(config.Tls == "proxy" ? $"http の {config.Listen.Http} で待ち受け: {origin}(https は前のリバースプロキシが受ける)" : $"http で待ち受け: {origin}");
 }
 
+// OIDC の口の一覧を裏で先に読んで、最初にログインする人を待たせない
+app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+{
+    try { await oidc.Prefetch(); }
+    catch (Exception e) { log.Write($"OIDC の設定を先に読めなかった(ログインのときにまた読む): {e.Message}"); }
+}));
+
 if (canUpdate)
 {
     updater.Cleanup();
