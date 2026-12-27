@@ -95,6 +95,7 @@ builder.Host.UseWindowsService(o => o.ServiceName = "mado");
 builder.Logging.ClearProviders();
 // 画面(Slices/)の日本語を &#x…; にしない
 builder.Services.AddSingleton(Markup.Encoder);
+Compression.Add(builder.Services);
 // 待ち受けるアドレス。null は全部。WebTransport も同じ
 var listenIp = config.Listen.Hostname is "::" or "0.0.0.0" or "" ? null : IPAddress.Parse(config.Listen.Hostname);
 builder.WebHost.ConfigureKestrel(k =>
@@ -201,6 +202,8 @@ app.Use(async (ctx, next) =>
     }
     await next(ctx);
 });
+
+Compression.Use(app);
 
 // 生きているかの確認(k8s の probe)。`/` はログインへ転送し、その先で IdP に問い合わせるので使わない
 app.MapGet("/healthz", () => Text(200, "ok"));
