@@ -483,6 +483,18 @@ public class AmtTests
             await page.WaitForURLAsync($"{Origin}/", new() { WaitUntil = WaitUntilState.Commit });
         }
 
+        // 入れ替えの要求は、スクリプトの版が同じときだけページを返す。違う・ログインしていないなら、開き直させる
+        async Task<string?> Reopen(IBrowserContext context, string version)
+        {
+            var res = await context.APIRequest.GetAsync($"{Origin}/", new() { Headers = new Dictionary<string, string> { ["HX-Request"] = "true", ["HX-Version"] = version } });
+            return res.Headers.GetValueOrDefault("hx-redirect");
+        }
+        var version = await page.EvaluateAsync<string>("() => JSON.parse(document.body.getAttribute('hx-config:inherited')).headers['HX-Version']");
+        if (await Reopen(page.Context, version) is not null) Fail("版が同じなのに開き直させた");
+        if (await Reopen(page.Context, "old") != $"{Origin}/") Fail("版が違うのに開き直させない");
+        await using (var guest = await browser.NewContextAsync())
+            if (await Reopen(guest, version) != $"{Origin}/") Fail("ログインしていないのに開き直させない");
+
         // 先に読むだけではつながらない
         int calls;
         lock (fakeTalos!.Calls) calls = fakeTalos.Calls.Count;
