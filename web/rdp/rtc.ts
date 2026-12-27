@@ -17,6 +17,8 @@ export type RtcOptions = {
   url: string;
   /** STUN の URL(mado の設定の stun)。空なら同じ網の候補だけ */
   stun: string[];
+  /** 中止になったら、途中の PeerConnection を閉じる */
+  signal?: AbortSignal;
 };
 
 /** offer の SDP を送って answer の SDP を受ける */
@@ -91,6 +93,8 @@ export async function openRtc(
   const pc = new RTCPeerConnection({
     iceServers: o.stun.length ? [{ urls: o.stun }] : [],
   });
+  const stop = () => pc.close();
+  o.signal?.addEventListener("abort", stop);
   try {
     const dc = pc.createDataChannel(RTC_LABEL);
     dc.binaryType = "arraybuffer";
@@ -98,6 +102,7 @@ export async function openRtc(
     await gathered(pc, gatherMs);
     const offer = pc.localDescription?.sdp;
     if (!offer) throw new Error("offer を作れない");
+    o.signal?.throwIfAborted();
     const answer = await signal(offer);
     await pc.setRemoteDescription({ type: "answer", sdp: answer });
     await opened(dc, openMs);
@@ -105,5 +110,7 @@ export async function openRtc(
   } catch (e) {
     pc.close();
     throw e;
+  } finally {
+    o.signal?.removeEventListener("abort", stop);
   }
 }

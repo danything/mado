@@ -9,7 +9,7 @@
     });
 }
 @{ var amt = Model.Type == "amt"; }
-<main id="home" data-version="@Model.Version" data-ws="@Model.Ws"@Markup.Attr("data-wt", Model.Wt)@Markup.Attr("data-stun", Model.Stun)
+<div id="home" data-version="@Model.Version" data-ws="@Model.Ws"@Markup.Attr("data-wt", Model.Wt)@Markup.Attr("data-stun", Model.Stun)
      @Markup.Attr("data-target", Model.Name)@Markup.Attr("data-agent", Model.Agent ? "" : null)@Markup.Attr("data-inside", Model.Inside ? "" : null) data-logins="@Model.Logins">
   <div class="column">
     <header class="brand">
@@ -59,11 +59,11 @@
       </form>
     }
     <footer>
-      <a href="/logout" id="logout">ログアウト</a> ·
+      <a href="/logout" id="logout" data-no-sutto>ログアウト</a> ·
       <span id="version">mado @Model.Version</span>
     </footer>
   </div>
-</main>
+</div>
 @if (Model.Type == "rdp")
 {
   <nav id="toolbar" class="bar overlay" hidden>

@@ -446,6 +446,105 @@ public class AmtTests
         Console.WriteLine("保存が使えないブラウザ: チェックは出ず、AMT は開ける");
     }
 
+    /// <summary>
+    /// ページの移動(sutto)で、前のページの接続が相手の側でも閉じること。普通の移動になっていないこと(window に置いた印が残る)と、
+    /// リンクを先に読んだだけではつながらないことも見る
+    /// </summary>
+    [TestMethod]
+    [DependsOn(nameof(Ui))]
+    public async Task Move()
+    {
+        E2E.Require("amt");
+        var pw = await Setup();
+        using var rdp = new FakeRdp();
+        await using var browser = await pw.Chromium.LaunchAsync(new()
+        {
+            Channel = "chromium",
+            Args = [$"--unsafely-treat-insecure-origin-as-secure={Origin}"],
+        });
+        var page = await NewPage(browser);
+        await page.EvaluateAsync("() => { window.stay = true; }");
+        async Task Until(string what, Func<bool> ok)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                if (ok()) return;
+                await Task.Delay(50, TestContext.CancellationToken);
+            }
+            Fail(what);
+        }
+        async Task Same(string where)
+        {
+            if (!await page.EvaluateAsync<bool>("() => window.stay === true")) Fail($"{where}: 普通の移動になった");
+        }
+        async Task Back()
+        {
+            await page.GoBackAsync(new() { WaitUntil = WaitUntilState.Commit });
+            await page.WaitForURLAsync($"{Origin}/", new() { WaitUntil = WaitUntilState.Commit });
+        }
+
+        // 先に読むだけではつながらない
+        int calls;
+        lock (fakeTalos!.Calls) calls = fakeTalos.Calls.Count;
+        foreach (var name in new[] { "z440-talos", "z440-amt", "pc" })
+        {
+            await page.HoverAsync(Link(name));
+            await page.WaitForTimeoutAsync(300);
+        }
+        lock (fakeTalos.Calls)
+            if (fakeTalos.Calls.Count != calls) Fail("先に読んだだけで Talos につながった");
+        if (fake!.Open + rdp.Total > 0) Fail("先に読んだだけで AMT か RDP につながった");
+
+        // Talos: 「閉じる」で一覧に戻る。2 回目も同じように始まる(同じ URL の module)
+        for (var i = 0; i < 2; i++)
+        {
+            await page.ClickAsync(Link("z440-talos"));
+            await page.WaitForFunctionAsync("(h) => document.querySelector('#talos-host')?.textContent === h", FakeTalos.Hostname);
+            await Until("Talos のログが流れない", () => fakeTalos.Streaming == 2);
+            await page.ClickAsync("#talos-close");
+            await page.WaitForSelectorAsync("#home");
+            await Until("Talos から離れてもログが流れたまま", () => fakeTalos.Streaming == 0);
+            await Same("Talos");
+        }
+
+        // AMT: SOL がつながったまま戻る。もう一度来ると空の欄から始まり、1 つだけつながる
+        for (var i = 0; i < 2; i++)
+        {
+            await page.ClickAsync(Link("z440-amt"));
+            await page.WaitForSelectorAsync("#login:not([hidden])");
+            if (await page.InputValueAsync("input[name=password]") != "") Fail("戻ったらパスワードが残っている");
+            await page.FillAsync("input[name=password]", Password);
+            await OpenAmt(page);
+            await page.WaitForFunctionAsync("() => document.querySelector('#sol')?.textContent?.includes('Talos')");
+            await Until("SOL が 1 つでない", () => fake.Open == 1);
+            await Back();
+            await Until("AMT から離れても SOL がつながったまま", () => fake.Open == 0);
+            await Same("AMT");
+        }
+
+        // RDP: 証明書を見せている途中と、信頼して認証を待っている途中
+        for (var i = 0; i < 2; i++)
+        {
+            await page.ClickAsync(Link("pc"));
+            await page.WaitForSelectorAsync("#login:not([hidden])");
+            await page.FillAsync("input[name=username]", "u");
+            await page.FillAsync("input[name=password]", Password);
+            await page.ClickAsync("button[type=submit]");
+            await page.WaitForSelectorAsync("#cert[open]");
+            if (i == 1)
+            {
+                await page.ClickAsync("#cert button[value=trust]");
+                await page.WaitForSelectorAsync("#cert:not([open])", new() { State = WaitForSelectorState.Attached });
+            }
+            await Until("RDP が 1 つでない", () => rdp.Open == 1);
+            await Back();
+            await Until("RDP から離れてもつながったまま", () => rdp.Open == 0);
+            await Same("RDP");
+        }
+        if (rdp.Total != 2) Fail($"RDP に {rdp.Total} 回つながった");
+        Console.WriteLine("移動: Talos・AMT・RDP とも、離れると相手の側でも閉じる");
+    }
+
     [TestMethod]
     [DependsOn(nameof(Api))]
     public async Task Ui()

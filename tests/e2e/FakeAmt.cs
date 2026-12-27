@@ -24,6 +24,9 @@ sealed class FakeAmt : IAsyncDisposable
     readonly ConcurrentDictionary<int, Conn> conns = new();
     int nextId;
 
+    /// <summary>今つながっているリダイレクト(SOL・IDE-R)の数</summary>
+    public int Open => conns.Count;
+
     /// <summary>1 つの TCP の口。ページから来る書き込みと閉じるのは番号つきで、届いた順でなく番号の順に流す</summary>
     sealed class Conn(TcpClient client)
     {

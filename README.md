@@ -178,6 +178,9 @@ dotnet msbuild server/Mado.csproj -t:Lint     # bun lint と bun fmt --check。�
 - 画面の動き(RDP と AMT のクライアント・パスワードの保存・証明書の確かめ・Talos の電源の 2 回押し)は TypeScript で、ページごとに `web/pages/` の入口を `<script type="module">` 1 つで読む。
   server のビルドのときに `bun check` で型を確かめ、`bun build --minify` で入口ごとに束ねて縮め(共有の部分は `chunk-<hash>.js`)、CSS も縮めて exe に埋め込む(`web/web.targets` の `CompileWeb`)。
   配るのは `/assets/` の下。xterm.js はページの import map で `vendor/` を指す。入口の名前に内容のハッシュが入らないので、`server/WebAssets.cs` は ETag で毎回確かめさせ(`no-cache`)、ビルドで縮めた Brotli と gzip を返す。共有の chunk はページが `modulepreload` で先に取らせる
+
+  ページの移動は [sutto](https://github.com/danything/sutto) が `<main>` だけを入れ替える。ページのスクリプト(`web/pages/`)は `export default (signal) => {…}` で、来るたびに呼ばれ、離れると `signal` が中止になる。中止になったら、接続・キーとマウス・タイマー・全画面・入れかけのパスワードを、その場で全部片付ける(`await` の後は `signal.aborted` を見る)。`style.css?v=` は画面のファイル全体の版で、新しい版のページへは普通に移る。ログアウトは普通の移動(`data-no-sutto`)
+
 - 画面の試験は `web/testing.ts`(`bun:test` と同じ形の小さな枠)で書き、`tests/web` が試験ごと書き出して Playwright の Chromium で開く。試験 1 つが MSTest の試験 1 つになる。
   初めて動かす前に Chromium を入れる: `pwsh tests/web/bin/Debug/net11.0/playwright.ps1 install chromium`(Linux で足りないライブラリも入れるなら `install --with-deps chromium`)。
   入れずに試すなら `MADO_BROWSER_CHANNEL=msedge` で入っている Edge を使う
@@ -198,6 +201,7 @@ exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-lat
 | Bun                 | GitHub の `oven-sh/bun` のリリース        | リリースの `digest`(sha256) | 型・束ね・lint・整形(ビルドの道具だけ。exe には入らない) |
 | xterm.js・addon-fit | npm の `@xterm/xterm`・`@xterm/addon-fit` | `dist.integrity`(sha512)    | SOL の端末(`vendor/`)                                    |
 | Blades CSS          | npm の `@sveti/blades`                    | `dist.integrity`(sha512)    | 画面の土台の CSS(`vendor/blades.min.css`)                |
+| sutto               | GitHub のリリースの `sutto.js`            | リリースの `digest`(sha256) | ページの移動(`vendor/sutto.js`)                          |
 
 #### 版上げ
 
@@ -210,4 +214,4 @@ libdatachannel は CI で Windows の DataChannel を動かさないので自動
 
 ## ライセンス
 
-AGPL-3.0。Blades CSS と xterm.js は MIT。エージェントの MSI に入れる libdatachannel(`datachannel.dll`)は MPL-2.0(ソースは https://github.com/paullouisageneau/libdatachannel 、中の OpenSSL は Apache-2.0)。`web/amt/ider.ts` は Intel の UI Toolkit(Apache-2.0)を元にしている(出典はファイルの頭)。`server/talos/proto/` は siderolabs/talos の `api/` から使う分だけを写したもの(MPL-2.0。各ファイルの頭に元の場所)。
+AGPL-3.0。Blades CSS と xterm.js と sutto は MIT。エージェントの MSI に入れる libdatachannel(`datachannel.dll`)は MPL-2.0(ソースは https://github.com/paullouisageneau/libdatachannel 、中の OpenSSL は Apache-2.0)。`web/amt/ider.ts` は Intel の UI Toolkit(Apache-2.0)を元にしている(出典はファイルの頭)。`server/talos/proto/` は siderolabs/talos の `api/` から使う分だけを写したもの(MPL-2.0。各ファイルの頭に元の場所)。

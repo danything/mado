@@ -26,6 +26,8 @@ export type AmtDeps = {
   ws: string;
   /** 中からの道(エージェント経由。docs/amt-local.md)。SOL・IDE-R は無く、WS-Man だけ */
   inside?: boolean;
+  /** ページを離れると中止になる。AMT への要求をそこで止める(起動の設定の途中で離れて、リセットだけが届くことのないように) */
+  signal?: AbortSignal;
 };
 
 /** 電源の操作。value は CIM の PowerState */
@@ -138,17 +140,28 @@ export class AmtView {
   private solFlush?: ReturnType<typeof setTimeout>;
   private tty?: Tty;
   private closed?: () => void;
+  /** 閉じた。待っている間に閉じられたら、続きをせずに開いたものを閉じる */
+  private done = false;
+  /** つないでいる途中の中継。閉じたら一緒に閉じる */
+  private readonly opening = new Set<WsStream>();
 
   constructor(
     private readonly login: AmtLogin,
     private readonly deps: AmtDeps,
   ) {
-    this.wsman = new WsmanClient(login.target, login.username, login.password);
+    this.wsman = new WsmanClient(
+      login.target,
+      login.username,
+      login.password,
+      undefined,
+      deps.signal,
+    );
   }
 
   /** 認証を確かめる。最初の状態を読めたら画面を出し、SOL につなぐ。だめなら例外 */
   async open(): Promise<void> {
     this.info = await this.wsman.power();
+    this.live();
     $<HTMLElement>("#amt-name").textContent = this.login.target;
     this.power = new TwoPress(
       this.actions,
@@ -171,6 +184,7 @@ export class AmtView {
       throw e;
     }
     const redirection = await this.checkRedirection();
+    if (this.done) return;
     if (this.deps.inside)
       term.writeln(
         gray(
@@ -184,6 +198,23 @@ export class AmtView {
           "SOL・IDE-R が無効です。上のバーの「SOL・IDE-R を有効にする」で有効にできます",
         ),
       );
+  }
+
+  /** 閉じていたら例外にして、続きをしない */
+  private live(): void {
+    if (this.done) throw new Error("閉じました");
+  }
+
+  /** /ws/amt を開いて使い捨てのトークンを送る。途中で閉じられたら、開いたものも閉じる。使い終わる所で opening から外す */
+  private async relay(): Promise<WsStream> {
+    const token = await this.deps.newToken(this.login.target);
+    this.live();
+    const io = await WsStream.open(this.deps.ws.replace(/\/ws$/, "/ws/amt"));
+    if (this.done) io.close();
+    this.live();
+    this.opening.add(io);
+    io.write(new TextEncoder().encode(`${token}\n`));
+    return io;
   }
 
   /** リダイレクト(SOL・IDE-R)の受け口が使えるかを読む。無効なら有効にするボタンを出す。読めなければ試してみる */
@@ -218,12 +249,18 @@ export class AmtView {
     } finally {
       b.removeAttribute("aria-busy");
     }
-    if ((await this.checkRedirection()) && !this.sol && !this.deps.inside)
+    if (
+      (await this.checkRedirection()) &&
+      !this.sol &&
+      !this.deps.inside &&
+      !this.done
+    )
       void this.connectSol();
   }
 
   /** 閉じるまで待つ */
   wait(): Promise<void> {
+    if (this.done) return Promise.resolve();
     return new Promise((r) => {
       this.closed = r;
     });
@@ -282,9 +319,7 @@ export class AmtView {
     this.note("IDE-R を準備しています…");
     let ider: IderSession | undefined;
     try {
-      const token = await this.deps.newToken(this.login.target);
-      const io = await WsStream.open(this.deps.ws.replace(/\/ws$/, "/ws/amt"));
-      io.write(new TextEncoder().encode(`${token}\n`));
+      const io = await this.relay();
       try {
         ider = await IderSession.start(io, {
           username: this.login.username,
@@ -294,7 +329,10 @@ export class AmtView {
       } catch (e) {
         io.close();
         throw e;
+      } finally {
+        this.opening.delete(io);
       }
+      this.live();
       this.ider = ider;
       this.iderStop.hidden = false;
       window.addEventListener("beforeunload", keepOpen);
@@ -311,7 +349,10 @@ export class AmtView {
         this.iderBoot.disabled = false;
         this.note(`IDE-R を終了しました: ${reason}`);
       });
-      const r = await this.wsman.bootFromIder();
+      const r = await this.wsman.bootFromIder(() => {
+        if (this.ider !== started)
+          throw new Error("IDE-R が終わったので、電源は操作していません");
+      });
       const ok = r.result === 0 || r.result === 4096;
       this.note(
         ok
@@ -338,6 +379,7 @@ export class AmtView {
 
   private schedule(ms: number): void {
     clearTimeout(this.poll);
+    if (this.done) return;
     this.poll = setTimeout(() => void this.refresh(), ms);
   }
 
@@ -352,6 +394,7 @@ export class AmtView {
   }
 
   private renderPower(): void {
+    if (this.done) return;
     const s = this.info?.state;
     this.state.textContent = powerStateName(s);
     this.state.dataset.on = String(isOn(s));
@@ -435,12 +478,14 @@ export class AmtView {
 
   /** バーの状態の文。kind があれば頭にアイコン(style.css の .note) */
   private note(text: string, kind?: "error" | "ok" | "warn"): void {
+    if (this.done) return;
     this.status.textContent = text;
     if (kind) this.status.dataset.kind = kind;
     else delete this.status.dataset.kind;
   }
 
   private handle(e: unknown): void {
+    if (this.done) return;
     if (e instanceof LoginRequired) {
       location.href = `/login?to=${encodeURIComponent(location.pathname)}`;
       return;
@@ -465,9 +510,7 @@ export class AmtView {
     try {
       const term = await this.terminal();
       term.writeln(gray("SOL に接続しています…"));
-      const token = await this.deps.newToken(this.login.target);
-      const io = await WsStream.open(this.deps.ws.replace(/\/ws$/, "/ws/amt"));
-      io.write(new TextEncoder().encode(`${token}\n`));
+      const io = await this.relay();
       let sol: SolSession;
       try {
         sol = await SolSession.start(io, {
@@ -477,7 +520,11 @@ export class AmtView {
       } catch (e) {
         io.close();
         throw e;
+      } finally {
+        this.opening.delete(io);
       }
+      if (this.done) sol.close();
+      this.live();
       this.sol = sol;
       // BIOS の CP437 と Linux の UTF-8 の両方を読む(serial-text.ts)。UTF-8 の途中で止まったら少し待って出す
       const text = new SerialText();
@@ -518,6 +565,8 @@ export class AmtView {
   private async terminal(): Promise<Xterm> {
     if (this.tty) return this.tty.term;
     const tty = await openTerminal(this.term);
+    if (this.done) tty.dispose();
+    this.live();
     const enc = new TextEncoder();
     // キー入力は SOL に送る
     tty.term.onData((s) => this.sol?.send(enc.encode(s)));
@@ -528,8 +577,11 @@ export class AmtView {
     return tty.term;
   }
 
+  /** ページを離れるときは、この中で全部止まる(待つものは無い) */
   close(): void {
+    if (this.done) return;
     clearTimeout(this.poll);
+    for (const io of this.opening) io.close();
     this.ider?.close();
     this.ider = undefined;
     window.removeEventListener("beforeunload", keepOpen);
@@ -550,6 +602,7 @@ export class AmtView {
     this.note("");
     this.root.removeEventListener("click", this.onClick);
     this.root.hidden = true;
+    this.done = true;
     this.closed?.();
   }
 }

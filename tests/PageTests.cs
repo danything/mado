@@ -31,7 +31,7 @@ public class PageTests
         Assert.Contains("<p id=\"who\">e2e でログイン中</p>", html);
         // 一覧だけのページに欄は無く、スクリプトは home.js
         Assert.DoesNotContain("id=\"login\"", html);
-        Assert.Contains("""<script type="module" src="/assets/home.js"></script>""", html);
+        Assert.Contains("""<script type="module" src="/assets/home.js" data-sutto-run></script>""", html);
         // 無いものは data-* を書かない(Razor は null でも data-x="" と書く)
         Assert.DoesNotContain("data-wt", html);
         Assert.DoesNotContain("data-agent", html);

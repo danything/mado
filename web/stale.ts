@@ -42,13 +42,14 @@ export function watchStale(deps: StaleDeps): StaleWatch {
   /** 新しいと分かった版。読み直せるときを待っている */
   let latest: string | undefined;
   let busy = false;
+  let stopped = false;
 
   const check = async () => {
     if (busy) return;
     busy = true;
     try {
       const v = latest ?? (await deps.fetchVersion().catch(() => undefined));
-      if (!v || v === deps.loaded) return;
+      if (stopped || !v || v === deps.loaded) return;
       if (deps.idle()) {
         deps.reload();
         return;
@@ -70,6 +71,7 @@ export function watchStale(deps: StaleDeps): StaleWatch {
   return {
     check,
     stop() {
+      stopped = true;
       events.removeEventListener("visibilitychange", onEvent);
       events.removeEventListener("pageshow", onEvent);
       events.removeEventListener("online", onEvent);

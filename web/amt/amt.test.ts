@@ -436,6 +436,18 @@ describe("IDE-R", () => {
     // 入っていればリセット
     expect(await c.bootFromIder()).toEqual({ state: 10, result: 0 });
   });
+
+  test("IDE-R から起動: 途中で IDE-R が終わったら、電源は操作しない", async () => {
+    const amt = new FakeWsman();
+    const c = new WsmanClient("z", FAKE.username, FAKE.password, viaMado(amt));
+    const got = await c
+      .bootFromIder(() => {
+        if (amt.boot.includes("order")) throw new Error("終わった");
+      })
+      .catch((e: Error) => e.message);
+    expect(got).toBe("終わった");
+    expect(amt.requests).toEqual([]);
+  });
 });
 
 describe("リダイレクトの受け口", () => {
