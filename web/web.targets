@@ -21,8 +21,8 @@
     <BunSha256DarwinArm64>sha256:f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67</BunSha256DarwinArm64>
 
     <!-- renovate: datasource=github-releases depName=sutto packageName=danything/sutto extractVersion=^v(?<version>.+)$ -->
-    <SuttoVersion>1.6.0-rc.1</SuttoVersion>
-    <SuttoSha256>sha256:41c095f20ce3ee17f7a0925d2613b5ca51e412c12a741010637c70fbc0c6eb9e</SuttoSha256>
+    <SuttoVersion>1.6.0</SuttoVersion>
+    <SuttoSha256>sha256:d660eb135003adec6d99bd4dde6fb46f52f0e82cea5dd7104d21b764a919d853</SuttoSha256>
 
     <!-- renovate: datasource=npm depName=@xterm/xterm -->
     <XtermVersion>6.0.0</XtermVersion>
