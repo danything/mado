@@ -43,7 +43,12 @@
     {
       "description": "画面が読む xterm.js・addon-fit・Blades CSS・htmx。別の PR にし、Bun と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
-      "matchDepNames": ["@xterm/xterm", "@xterm/addon-fit", "@sveti/blades", "htmx.org"],
+      "matchDepNames": [
+        "@xterm/xterm",
+        "@xterm/addon-fit",
+        "@sveti/blades",
+        "htmx.org"
+      ],
       "groupName": "web vendor",
       "groupSlug": "web-vendor",
       "minimumReleaseAge": "3 days"

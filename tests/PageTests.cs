@@ -31,7 +31,7 @@ public class PageTests
         Assert.Contains("<p id=\"who\">e2e でログイン中</p>", html);
         // 一覧だけのページに欄は無く、スクリプトは home.js
         Assert.DoesNotContain("id=\"login\"", html);
-        Assert.Contains("""<main id="mado" data-page="home.js">""", html);
+        Assert.Contains("""<main id="main" data-page="home.js">""", html);
         // htmx に任せるのは先のリンクだけ
         Assert.Contains("""<nav id="target-field" hx-boost:inherited="swap:innerMorph""", html);
         Assert.DoesNotContain("<body hx-boost", html);

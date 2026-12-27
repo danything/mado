@@ -34,8 +34,8 @@
         hx-config:inherited='{"headers":{"HX-Version":"@WebAssets.Version"}}'>
     @* 移った先の題を読み上げに伝える *@
     <p class="page-title" role="status">@Model.Title</p>
-    @* id はページごとに変え、移ったら中身を作り直させる(前のページの要素を使い回さない) *@
-    <main id="@Uri.EscapeDataString(Model.Title)" data-page="@Model.Script">
+    @* 移るときは start.ts が id を替え、中身を作り直させる(前のページの要素を使い回さない) *@
+    <main id="main" data-page="@Model.Script">
       @await RenderBodyAsync()
     </main>
   </body>
