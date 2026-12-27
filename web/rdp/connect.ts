@@ -146,10 +146,10 @@ export async function openTransport(
         token,
       };
     } catch (e) {
+      live();
       log(
         `WebRTC でつなげないので mado の中継にする (${e instanceof Error ? e.message : e})`,
       );
-      live();
     }
   }
   if (o.wt && openers.wt) {
@@ -163,10 +163,10 @@ export async function openTransport(
         token,
       };
     } catch (e) {
+      live();
       log(
         `WebTransport が使えないので WebSocket にする (${e instanceof Error ? e.message : e})`,
       );
-      live();
       if (o.newToken) token = await o.newToken();
       live();
     }
