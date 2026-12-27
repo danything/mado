@@ -264,7 +264,14 @@ static string NameOf(string segment) => segment.Replace("%2F", "/", StringCompar
 IResult Page(HttpContext ctx, Func<User, IResult> page)
 {
     ctx.Response.Headers.CacheControl = "no-store";
-    return SessionOf(ctx) is { } user ? page(user) : Results.Redirect($"/login?to={Uri.EscapeDataString(ctx.Request.Path.ToUriComponent())}");
+    var user = SessionOf(ctx);
+    // 入れ替え(htmx)では、ログインが要るときと、開いているページのスクリプトが古いときに、ブラウザで開き直させる
+    if (ctx.Request.Headers["HX-Request"] == "true" && (user is null || ctx.Request.Headers["HX-Version"] != WebAssets.Version))
+    {
+        ctx.Response.Headers["HX-Redirect"] = Config.SameOrigin(origin, ctx.Request.Path.ToUriComponent() + ctx.Request.QueryString.ToUriComponent());
+        return Results.Ok();
+    }
+    return user is not null ? page(user) : Results.Redirect($"/login?to={Uri.EscapeDataString(ctx.Request.Path.ToUriComponent())}");
 }
 IResult HomeOf(User u, Target? t) => Mado.Slices.Home.Create(new HomePage(u.Name, version,
     [.. config.Targets.Select(x => new TargetLink(x.Name, PageOf(x), x.Kind switch

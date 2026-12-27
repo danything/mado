@@ -50,9 +50,9 @@ const FILES = {
       npm: () => "@sveti/blades",
     },
     {
-      name: "SuttoSha256",
-      version: "SuttoVersion",
-      gh: (v) => ["danything/sutto", `v${v}`, "sutto.js"],
+      name: "HtmxIntegrity",
+      version: "HtmxVersion",
+      npm: () => "htmx.org",
     },
   ],
   "agent/libdatachannel.targets": [

@@ -447,7 +447,7 @@ public class AmtTests
     }
 
     /// <summary>
-    /// ページの移動(sutto)で、前のページの接続が相手の側でも閉じること。普通の移動になっていないこと(window に置いた印が残る)と、
+    /// ページの移動(htmx)で、前のページの接続が相手の側でも閉じること。普通の移動になっていないこと(window に置いた印が残る)と、
     /// リンクを先に読んだだけではつながらないことも見る
     /// </summary>
     [TestMethod]
@@ -482,6 +482,18 @@ public class AmtTests
             await page.GoBackAsync(new() { WaitUntil = WaitUntilState.Commit });
             await page.WaitForURLAsync($"{Origin}/", new() { WaitUntil = WaitUntilState.Commit });
         }
+
+        // 入れ替えの要求は、スクリプトの版が同じときだけページを返す。違う・ログインしていないなら、開き直させる
+        async Task<string?> Reopen(IBrowserContext context, string version)
+        {
+            var res = await context.APIRequest.GetAsync($"{Origin}/", new() { Headers = new Dictionary<string, string> { ["HX-Request"] = "true", ["HX-Version"] = version } });
+            return res.Headers.GetValueOrDefault("hx-redirect");
+        }
+        var version = await page.EvaluateAsync<string>("() => JSON.parse(document.body.getAttribute('hx-config:inherited')).headers['HX-Version']");
+        if (await Reopen(page.Context, version) is not null) Fail("版が同じなのに開き直させた");
+        if (await Reopen(page.Context, "old") != $"{Origin}/") Fail("版が違うのに開き直させない");
+        await using (var guest = await browser.NewContextAsync())
+            if (await Reopen(guest, version) != $"{Origin}/") Fail("ログインしていないのに開き直させない");
 
         // 先に読むだけではつながらない
         int calls;

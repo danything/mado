@@ -135,7 +135,44 @@ body {
   word-break: auto-phrase;
   line-break: strict;
 }
-/* sutto が入れ替える所。中の 1 枚(#home・#screen・#amt・#talos)が窓いっぱいに伸びる */
+/* 移った先の題。読み上げにだけ伝える */
+.page-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* 見えたら先に読む合図(htmx の hx-preload が animationstart を受ける)。見た目は変わらない */
+.ahead:not([aria-current]) {
+  animation: ahead 1ms 0.5s;
+}
+@keyframes ahead {
+  from {
+    outline-offset: 0;
+  }
+}
+/* 押したらすぐ薄くし、0.3 秒より長くかかったら上に線を出す */
+a:active {
+  opacity: 0.6;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 50;
+  height: 2px;
+  background: var(--mado-primary);
+  opacity: 0;
+  pointer-events: none;
+}
+body.htmx-request::before {
+  opacity: 1;
+  transition: opacity 120ms 0.3s;
+}
+/* htmx が入れ替える所。中の 1 枚(#home・#screen・#amt・#talos)が窓いっぱいに伸びる */
 body > main {
   flex: 1;
   display: flex;
