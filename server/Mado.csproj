@@ -27,7 +27,7 @@
     ページごとの入口(pages/)と Worker と style.css を書き出した場所の直下に置く。リソースの名前は web/<書き出した場所からの道>(区切りは /)
   -->
   <PropertyGroup>
-    <WebBuildArgs>pages/home.ts pages/rdp.ts pages/amt.ts pages/talos.ts rdp/rfx.worker.ts style.css --minify --entry-naming=[name].[ext] --chunk-naming=chunk-[hash].[ext]</WebBuildArgs>
+    <WebBuildArgs>pages/start.ts pages/home.ts pages/rdp.ts pages/amt.ts pages/talos.ts rdp/rfx.worker.ts style.css --minify --entry-naming=[name].[ext] --chunk-naming=chunk-[hash].[ext]</WebBuildArgs>
     <WebCopyAssets>true</WebCopyAssets>
     <WebCompress>true</WebCompress>
   </PropertyGroup>

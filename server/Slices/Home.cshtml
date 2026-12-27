@@ -25,10 +25,10 @@
     @* つなぐ先の一覧。RDP の PC・Intel AMT・Talos のダッシュボードが並ぶ。1 つだけなら出さない(/ はその先へ回す) *@
     @if (Model.Targets.Length > 1)
     {
-      <nav id="target-field" aria-label="つなぐ先">
+      <nav id="target-field" hx-boost:inherited="swap:innerMorph" aria-label="つなぐ先">
         @foreach (var t in Model.Targets)
         {
-          <a class="target" href="@t.Href" aria-current="@(t.Current ? "page" : null)"><span class="name">@t.Name</span><span class="kind">@t.Kind</span></a>
+          <a class="target ahead" href="@t.Href" aria-current="@(t.Current ? "page" : null)"><span class="name">@t.Name</span><span class="kind">@t.Kind</span></a>
         }
       </nav>
     }
@@ -59,7 +59,7 @@
       </form>
     }
     <footer>
-      <a href="/logout" id="logout" data-no-sutto>ログアウト</a> ·
+      <a href="/logout" id="logout">ログアウト</a> ·
       <span id="version">mado @Model.Version</span>
     </footer>
   </div>

@@ -91,7 +91,7 @@ public class WebAssetsTests
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var files = WebAssets.Files;
         Console.WriteLine($"{files.Count} 個、{files.Values.Sum(f => f.Body.Length) / 1024} KB(Brotli {files.Values.Sum(f => (f.Brotli ?? f.Body).Length) / 1024} KB)を {sw.ElapsedMilliseconds} ms で読んだ");
-        foreach (var path in new[] { "/style.css", "/home.js", "/rdp.js", "/amt.js", "/talos.js", "/rfx.worker.js", "/vendor/xterm.mjs", "/vendor/addon-fit.mjs", "/vendor/xterm.css", "/vendor/blades.min.css" })
+        foreach (var path in new[] { "/style.css", "/home.js", "/rdp.js", "/amt.js", "/talos.js", "/rfx.worker.js", "/vendor/xterm.mjs", "/vendor/addon-fit.mjs", "/vendor/xterm.css", "/vendor/blades.min.css", "/start.js", "/vendor/htmx.min.js", "/vendor/hx-head.min.js", "/vendor/hx-preload.min.js" })
             Assert.IsTrue(files.ContainsKey(path), path);
         // HTML は mado が書く(server/Slices/)。試験は入れない
         Assert.DoesNotContain(k => k.EndsWith(".html") || k.Contains(".test.") || k.Contains(".fixture."), files.Keys);

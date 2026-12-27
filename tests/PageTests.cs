@@ -26,12 +26,15 @@ public class PageTests
         Assert.StartsWith("<!doctype html>", html);
         Assert.Contains("<title>mado</title>", html);
         // 日本語は &#x…; にしない。名前は URL の中では % で
-        Assert.Contains("""<a class="target" href="/rdp/%E6%9B%B8%E6%96%8E%E3%81%AE%20PC"><span class="name">書斎の PC</span><span class="kind">RDP</span></a>""", html);
+        Assert.Contains("""<a class="target ahead" href="/rdp/%E6%9B%B8%E6%96%8E%E3%81%AE%20PC"><span class="name">書斎の PC</span><span class="kind">RDP</span></a>""", html);
         Assert.Contains("""href="/amt/z440-amt" aria-current="page">""", html);
         Assert.Contains("<p id=\"who\">e2e でログイン中</p>", html);
         // 一覧だけのページに欄は無く、スクリプトは home.js
         Assert.DoesNotContain("id=\"login\"", html);
-        Assert.Contains("""<script type="module" src="/assets/home.js" data-sutto-run></script>""", html);
+        Assert.Contains("""<main id="mado" data-page="home.js">""", html);
+        // htmx に任せるのは先のリンクだけ
+        Assert.Contains("""<nav id="target-field" hx-boost:inherited="swap:innerMorph""", html);
+        Assert.DoesNotContain("<body hx-boost", html);
         // 無いものは data-* を書かない(Razor は null でも data-x="" と書く)
         Assert.DoesNotContain("data-wt", html);
         Assert.DoesNotContain("data-agent", html);
@@ -59,7 +62,7 @@ public class PageTests
         Assert.DoesNotContain("id=\"toolbar\"", html);
         Assert.Contains("<title>z440-amt - mado</title>", html);
         Assert.Contains("""data-target="z440-amt" data-logins="[[&quot;amt&quot;,&quot;z440-amt&quot;]]">""", html);
-        Assert.Contains("""src="/assets/amt.js""", html);
+        Assert.Contains("""data-page="amt.js""", html);
         // このページのモジュール(入口と共有の chunk)を先に取らせる(Worker と、開くときに読む xterm.js は入れない)
         Assert.Contains("""<link rel="modulepreload" href="/assets/amt.js" />""", html);
         Assert.Contains("""<link rel="modulepreload" href="/assets/chunk-""", html);
@@ -97,10 +100,10 @@ public class PageTests
         var html = await Markup.Render(Mado.Slices.Talos.Create(new TalosPage("z440-talos", "wss://md.example.com/ws", new("Talos の証明書はあと 3 日で切れます。talosconfig を作り直してください", "warn"))));
         Assert.Contains("""<section id="talos" data-ws="wss://md.example.com/ws" data-target="z440-talos">""", html);
         Assert.Contains("""<span id="talos-status" class="note" role="status" data-kind="warn">Talos の証明書はあと 3 日""", html);
-        Assert.Contains("""<a href="/" role="button" class="secondary" id="talos-close">閉じる</a>""", html);
+        Assert.Contains("""<a href="/" role="button" class="secondary ahead" id="talos-close" hx-boost="swap:innerMorph">閉じる</a>""", html);
         Assert.Contains("""<div id="talos-stat" data-state="loading" data-set="data-state:state">""", html);
         Assert.Contains("""<pre id="talos-log-kernel" tabindex="0"></pre>""", html);
-        Assert.Contains("""src="/assets/talos.js""", html);
+        Assert.Contains("""data-page="talos.js""", html);
         // 知らせが無ければ印も付けない(頭のアイコンが出る)
         var plain = await Markup.Render(Mado.Slices.Talos.Create(new TalosPage("z", "ws://x/ws", null)));
         Assert.Contains("""<span id="talos-status" class="note" role="status"></span>""", plain);

@@ -19,7 +19,7 @@
       <li id="talos-actions"></li>
       @* mado が閉じたら出す *@
       <li><button type="button" class="secondary" id="talos-reopen" hidden>もう一度開く</button></li>
-      <li><a href="/" role="button" class="secondary" id="talos-close">閉じる</a></li>
+      <li><a href="/" role="button" class="secondary ahead" id="talos-close" hx-boost="swap:innerMorph">閉じる</a></li>
     </ul>
   </nav>
   @* 強弱は順位: ホスト名、CPU とメモリ、サービス、プロセス、ログの順 *@

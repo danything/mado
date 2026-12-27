@@ -132,8 +132,6 @@ export async function loginForm(
     "submit",
     async (e) => {
       e.preventDefault();
-      // サーバーには何も送らないので、sutto にはフォームの送信と見せない(見せると、戻るための控えを捨てる)
-      e.stopPropagation();
       // つないでいる途中に Enter でもう一度送られても、二つ目はつながない
       if (submit.getAttribute("aria-busy") === "true") return;
       const login: Login = {
