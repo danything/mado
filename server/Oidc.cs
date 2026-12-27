@@ -89,6 +89,9 @@ internal sealed class Oidc(Config.OidcOptions c, string redirectUri, HttpClient 
     public static string SafeReturn(string? to) =>
         to is not null && to.StartsWith('/') && !to.StartsWith("//") && !to.Contains('\\') && !to.Any(char.IsControl) ? to : "/";
 
+    /// <summary>口の一覧を先に読んでおく。読めなければ何も覚えず、ログインのときにまた読む</summary>
+    public Task Prefetch() => Discover();
+
     /// <summary>口の一覧。一度読んだら覚えておく。取れなかったときは覚えず、次にまた取りに行く</summary>
     async Task<OidcDiscovery> Discover()
     {
