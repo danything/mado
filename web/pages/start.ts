@@ -18,9 +18,11 @@ async function start(): Promise<void> {
 
 document.addEventListener("htmx:before:swap", () => {
   page.abort();
-  // 前のページの要素を使い回させない(id が違えば htmx は作り直す)
+  // 前のページの要素を使い回させない(htmx は同じ id の要素を次のページへ移して残す。無ければ作り直す)
   const main = document.querySelector("main");
-  if (main) main.id = "leaving";
+  if (!main) return;
+  main.id = "leaving";
+  for (const el of main.querySelectorAll("[id]")) el.removeAttribute("id");
 });
 document.addEventListener("htmx:after:settle", () => void start());
 void start();
