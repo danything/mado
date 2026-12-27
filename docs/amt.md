@@ -173,6 +173,7 @@ addon-fit は枠の大きさから行と桁を出す公式の部品(1KB 足ら�
   パスワードの保存は、違うパスワードを保存しないこと、つながると保存して次から欄に入ること(自動ではつながない)、IndexedDB に平文が無く鍵を取り出せないこと、ほかの先に持ち越さないこと、保存したもので断られたら 1 度でやめて入れ直さないこと、上書き、「保存を消去」、チェックを外してつなぐと消えること、ログアウトで消えることを見る。
   試験の mado は http なので、そのままの Chromium には WebCrypto が無い。まずそのまま開いて、チェックが出ずに AMT を開けることを見てから、`--unsafely-treat-insecure-origin-as-secure` を付けた Chromium で保存を試す。
   Talos のダッシュボードの先(`z440-talos`)も並べ、試験の側が立てる偽の Talos API(amt.test:50000、mTLS)を mado が読んで、ホスト名・サービス・ログが出ること、電源の操作が届くこと、鍵の無い先(`z440-talos-nokey`)では閉じた理由と「もう一度開く」が出ることを試す([talos.md](talos.md#試験))
+  ページを離れたら相手の側でも接続が閉じることも、Talos・AMT・RDP(偽のサーバー。証明書の窓の途中と認証の途中)で見る
 
 ```powershell
 wslc network create --subnet 10.231.77.0/24 amtnet   # 住所は必ず指定する(docs/rdp-client.md の試験の注意)

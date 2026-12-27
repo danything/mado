@@ -2,4 +2,4 @@
 
 import { homePage } from "../page.ts";
 
-await homePage(() => true);
+export default (signal: AbortSignal) => homePage(() => true, signal);

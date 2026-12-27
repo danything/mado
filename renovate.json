@@ -3,7 +3,7 @@
   "extends": ["github>5ym/repo-config"],
   "customManagers": [
     {
-      "description": "web/web.targets の *Version (Bun・xterm.js・addon-fit・Blades CSS) と agent/libdatachannel.targets (libdatachannel)。ビルドが npm か GitHub のリリースから取って integrity と照らす",
+      "description": "web/web.targets の *Version (Bun・xterm.js・addon-fit・Blades CSS・sutto) と agent/libdatachannel.targets (libdatachannel)。ビルドが npm か GitHub のリリースから取って integrity と照らす",
       "customType": "regex",
       "managerFilePatterns": [
         "/^web/web\\.targets$/",
@@ -23,6 +23,7 @@
         "@xterm/xterm",
         "@xterm/addon-fit",
         "@sveti/blades",
+        "sutto",
         "libdatachannel"
       ],
       "postUpgradeTasks": {

@@ -21,6 +21,10 @@ internal static partial class WebAssets
     /// <summary>exe に入っているもの(試験で見る)</summary>
     internal static IReadOnlyDictionary<string, Asset> Files => files;
 
+    /// <summary>画面のファイル全体の版。どれか 1 つでも変わると変わる</summary>
+    public static readonly string Version = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+        string.Concat(files.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + f.Value.ETag)))).AsSpan(0, 6));
+
     static Dictionary<string, Asset> Load()
     {
         var asm = Assembly.GetExecutingAssembly();

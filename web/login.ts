@@ -17,12 +17,14 @@ const REMEMBER = "mado:last";
 
 /**
  * 欄を動かす。送られたら run でつなぎ、終わるまで待つ。run は認証を断られたら true を返す。
- * busy は、つないでいる最中か(その間は新しい版でも読み直さない)
+ * busy は、つないでいる最中か(その間は新しい版でも読み直さない)。
+ * signal はページを離れると中止になる。戻ったときに同じ画面からやり直せるよう、欄は開いたときの姿に戻す(パスワードも消す)
  */
 export async function loginForm(
   kind: LoginKind,
   run: (login: Login, keep: Keeper) => Promise<boolean>,
   busy: () => boolean,
+  signal: AbortSignal,
 ): Promise<void> {
   const form = $<HTMLFormElement>("#login");
   const field = (name: string) =>
@@ -35,6 +37,14 @@ export async function loginForm(
   /** 欄に入れた保存の中身。そのまま送ったか(保存したもので断られたか)を見るために覚える */
   let filled: { username: string; password: string } | undefined;
 
+  signal.addEventListener("abort", () => {
+    form.hidden = true;
+    field("password").value = "";
+    filled = undefined;
+    submit.removeAttribute("aria-busy");
+    setNote(saveNote, "");
+  });
+
   const { data, vault } = await homePage(() => {
     const password = field("password").value;
     return (
@@ -42,7 +52,8 @@ export async function loginForm(
       submit.getAttribute("aria-busy") !== "true" &&
       (password === "" || password === filled?.password)
     );
-  });
+  }, signal);
+  if (signal.aborted) return;
   const target = data.target ?? "";
 
   // 前に使ったユーザー名。AMT のユーザー名は Windows のものと別なので、使ったことのない AMT の先では admin にする
@@ -69,7 +80,7 @@ export async function loginForm(
     saveBox.checked = false;
     forget.hidden = true;
     const saved = await vault?.load(kind, target).catch(() => undefined);
-    if (!saved) return;
+    if (!saved || signal.aborted) return;
     saveBox.checked = true;
     forget.hidden = false;
     // 読んでいる間に打ち始めていたら、上書きしない
@@ -80,16 +91,20 @@ export async function loginForm(
   }
   void showSaved();
 
-  forget.addEventListener("click", async () => {
-    try {
-      await vault?.remove(kind, target);
-    } catch {
-      setNote(saveNote, "保存を消去できませんでした", "error");
-      return;
-    }
-    await showSaved();
-    setNote(saveNote, "保存を消去しました", "ok");
-  });
+  forget.addEventListener(
+    "click",
+    async () => {
+      try {
+        await vault?.remove(kind, target);
+      } catch {
+        setNote(saveNote, "保存を消去できませんでした", "error");
+        return;
+      }
+      await showSaved();
+      setNote(saveNote, "保存を消去しました", "ok");
+    },
+    { signal },
+  );
 
   /** つながる前には保存しない(違うパスワードを保存しない) */
   function keeper(login: Login, save: boolean): Keeper {
@@ -113,46 +128,55 @@ export async function loginForm(
     };
   }
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    // つないでいる途中に Enter でもう一度送られても、二つ目はつながない
-    if (submit.getAttribute("aria-busy") === "true") return;
-    const login: Login = {
-      target,
-      username: field("username").value,
-      password: field("password").value,
-    };
-    // AMT のユーザー名は、RDP の先の既定(最後に使ったユーザー名)にはしない
-    remembered =
-      kind === "amt"
-        ? {
-            ...remembered,
-            usernames: { ...remembered.usernames, [target]: login.username },
-          }
-        : remember(remembered, target, login.username);
-    try {
-      localStorage.setItem(REMEMBER, JSON.stringify(remembered));
-    } catch {}
-    submit.setAttribute("aria-busy", "true");
-    setNote(saveNote, "");
-    const keep = keeper(login, saveBox.checked);
-    // 保存したものをそのまま送るのか。断られたら入れ直さない
-    const usedSaved =
-      filled?.username === login.username && filled.password === login.password;
-    const rejected = (await run(login, keep)) && usedSaved;
-    submit.removeAttribute("aria-busy");
-    // 欄に戻る。パスワードの欄を空にして、保存があれば入れ直す
-    await keep.settled();
-    field("password").value = "";
-    if (rejected)
-      setNote(
-        saveNote,
-        "保存したパスワードでは認証できませんでした。入力し直すか、保存を消去してください",
-        "warn",
-      );
-    await showSaved(!rejected);
-    if (rejected) field("password").focus();
-  });
+  form.addEventListener(
+    "submit",
+    async (e) => {
+      e.preventDefault();
+      // サーバーには何も送らないので、sutto にはフォームの送信と見せない(見せると、戻るための控えを捨てる)
+      e.stopPropagation();
+      // つないでいる途中に Enter でもう一度送られても、二つ目はつながない
+      if (submit.getAttribute("aria-busy") === "true") return;
+      const login: Login = {
+        target,
+        username: field("username").value,
+        password: field("password").value,
+      };
+      // AMT のユーザー名は、RDP の先の既定(最後に使ったユーザー名)にはしない
+      remembered =
+        kind === "amt"
+          ? {
+              ...remembered,
+              usernames: { ...remembered.usernames, [target]: login.username },
+            }
+          : remember(remembered, target, login.username);
+      try {
+        localStorage.setItem(REMEMBER, JSON.stringify(remembered));
+      } catch {}
+      submit.setAttribute("aria-busy", "true");
+      setNote(saveNote, "");
+      const keep = keeper(login, saveBox.checked);
+      // 保存したものをそのまま送るのか。断られたら入れ直さない
+      const usedSaved =
+        filled?.username === login.username &&
+        filled.password === login.password;
+      const rejected = (await run(login, keep)) && usedSaved;
+      if (signal.aborted) return;
+      submit.removeAttribute("aria-busy");
+      // 欄に戻る。パスワードの欄を空にして、保存があれば入れ直す
+      await keep.settled();
+      if (signal.aborted) return;
+      field("password").value = "";
+      if (rejected)
+        setNote(
+          saveNote,
+          "保存したパスワードでは認証できませんでした。入力し直すか、保存を消去してください",
+          "warn",
+        );
+      await showSaved(!rejected);
+      if (rejected) field("password").focus();
+    },
+    { signal },
+  );
   // 送るのを受けられるようになってから出す(その前に送るとパスワードが URL に入って mado に届く)
   form.hidden = false;
 }

@@ -22,6 +22,10 @@ sealed class FakeTalos : IAsyncDisposable
     readonly WebApplication _app;
     readonly X509Certificate2 _ca, _server;
     public readonly List<string> Calls = [];
+    int streaming;
+
+    /// <summary>今流し続けているログの数(ダッシュボードを開いている間だけある)</summary>
+    public int Streaming => Volatile.Read(ref streaming);
 
     FakeTalos(WebApplication app, X509Certificate2 ca, X509Certificate2 server)
     {
@@ -102,7 +106,9 @@ sealed class FakeTalos : IAsyncDisposable
             if (method is "Dmesg" or "Logs")
             {
                 // follow: 閉じられるまで流し続ける
+                Interlocked.Increment(ref self.streaming);
                 try { await Task.Delay(Timeout.Infinite, ctx.RequestAborted); } catch (OperationCanceledException) { }
+                Interlocked.Decrement(ref self.streaming);
                 return;
             }
             ctx.Response.AppendTrailer("grpc-status", "0");

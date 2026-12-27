@@ -88,6 +88,14 @@ describe("watchStale", () => {
     expect(t.log).toEqual(["fetch", "notify v1.0.1", "reload"]);
   });
 
+  test("版を聞いている途中で stop したら、読み直さない", async () => {
+    const t = setup({ server: "v1.0.1" });
+    const asked = t.w.check();
+    t.w.stop();
+    await asked;
+    expect(t.log).toEqual(["fetch"]);
+  });
+
   test("stop のあとは確かめない", async () => {
     const t = setup({ server: "v1.0.1" });
     t.w.stop();

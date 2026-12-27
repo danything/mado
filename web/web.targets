@@ -6,6 +6,7 @@
       - Bun: 型の確かめ (bun check)・束ねて縮める (bun build の minify)・lint (bun lint)・整形 (bun fmt)。1 つの実行ファイル。
         ビルドの道具としてだけ使い、exe とイメージには入らない
       - xterm.js・その addon-fit・Blades CSS: 画面がそのまま読むファイルを npm の tarball から取り出す
+      - sutto: ページの移動 (danything/sutto)。GitHub のリリースの 1 ファイルをそのまま使う
     版は Renovate が上げ、integrity と sha256 も同じ PR で書き換える (scripts/renovate-post-upgrade.mjs。
     README の「版上げ」)。
   -->
@@ -18,6 +19,10 @@
     <BunSha256Win32Arm64>sha256:57487677cf4310a3770b6eab8758611cb267a40b50df5f13eefd0bcdff2e42c5</BunSha256Win32Arm64>
     <BunSha256DarwinX64>sha256:02fc11bf84ae4fc0ff8b63e744f4e25599a277109e144f65b0e2f491bc9e29d5</BunSha256DarwinX64>
     <BunSha256DarwinArm64>sha256:f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67</BunSha256DarwinArm64>
+
+    <!-- renovate: datasource=github-releases depName=sutto packageName=danything/sutto extractVersion=^v(?<version>.+)$ -->
+    <SuttoVersion>1.6.0-rc.1</SuttoVersion>
+    <SuttoSha256>sha256:41c095f20ce3ee17f7a0925d2613b5ca51e412c12a741010637c70fbc0c6eb9e</SuttoSha256>
 
     <!-- renovate: datasource=npm depName=@xterm/xterm -->
     <XtermVersion>6.0.0</XtermVersion>
@@ -61,6 +66,7 @@
     <_XtermDir>$(_VendorDir)xterm/</_XtermDir>
     <_XtermAddonFitDir>$(_VendorDir)addon-fit/</_XtermAddonFitDir>
     <_BladesDir>$(_VendorDir)blades/</_BladesDir>
+    <_SuttoDir>$(_VendorDir)sutto/</_SuttoDir>
   </PropertyGroup>
 
   <!--
@@ -83,6 +89,9 @@
       Url="https://registry.npmjs.org/@sveti/blades/-/blades-$(BladesVersion).tgz"
       Integrity="$(BladesIntegrity)" Extract="package/css/blades.min.css"
       Check="$(_BladesDir)package/css/blades.min.css" />
+    <WebTool Include="sutto" Version="$(SuttoVersion)" Dir="$(_SuttoDir)"
+      Url="https://github.com/danything/sutto/releases/download/v$(SuttoVersion)/sutto.js"
+      Integrity="$(SuttoSha256)" Extract="" Check="$(_SuttoDir)sutto.js" />
   </ItemGroup>
 
   <!-- WebTool の 1 つずつ (target batching)。確かめた印が無いか、取り出したものが消えていれば取り直す -->
@@ -121,8 +130,8 @@
     <!-- zip は MSBuild の Unzip で開く (GNU tar は zip を読めない)。zip は実行の印を持たないので付け直す -->
     <Unzip Condition="$(_NeedFetch) And $(_Url.EndsWith('.zip'))" SourceFiles="$(_Archive)" DestinationFolder="$(_Dir)" />
     <Exec Condition="$(_NeedFetch) And $(_Url.EndsWith('.zip')) And '$(_HostOs)' != 'win32'" Command="chmod +x &quot;%(WebTool.Check)&quot;" />
-    <Exec Condition="$(_NeedFetch) And !$(_Url.EndsWith('.zip'))" Command="$(_Tar) -xf &quot;$([System.IO.Path]::GetFileName('$(_Archive)'))&quot; %(WebTool.Extract)" WorkingDirectory="$(_Dir)" />
-    <Delete Condition="$(_NeedFetch)" Files="$(_Archive)" />
+    <Exec Condition="$(_NeedFetch) And $(_Url.EndsWith('.tgz'))" Command="$(_Tar) -xf &quot;$([System.IO.Path]::GetFileName('$(_Archive)'))&quot; %(WebTool.Extract)" WorkingDirectory="$(_Dir)" />
+    <Delete Condition="$(_NeedFetch) And !$(_Url.EndsWith('.js'))" Files="$(_Archive)" />
     <WriteLinesToFile Condition="$(_NeedFetch)" File="$(_Stamp)" Lines="$(_Integrity)" Overwrite="true" />
   </Target>
 
@@ -139,7 +148,7 @@
     <_WebSource Include="$(_WebRoot)**/*.ts;$(_WebRoot)style.css;$(_RepoRoot)tsconfig.json" />
   </ItemGroup>
 
-  <Target Name="CompileWeb" DependsOnTargets="FetchWebTools" Inputs="@(_WebSource);$(MSBuildThisFileFullPath);$(_BunDir)verified;$(_XtermDir)verified;$(_XtermAddonFitDir)verified;$(_BladesDir)verified" Outputs="$(WebOutDir).stamp">
+  <Target Name="CompileWeb" DependsOnTargets="FetchWebTools" Inputs="@(_WebSource);$(MSBuildThisFileFullPath);$(_BunDir)verified;$(_XtermDir)verified;$(_XtermAddonFitDir)verified;$(_BladesDir)verified;$(_SuttoDir)verified" Outputs="$(WebOutDir).stamp">
     <!-- 試験: web/ の .ts を全部入口に。共有の部分は rdp/ に置く (rdp/rfxpool.ts の Worker の URL「隣の rfx.worker.js」が合うように) -->
     <ItemGroup Condition="'$(WebBuildAll)' == 'true'">
       <_WebEntry Include="$(_WebRoot)**/*.ts" />
@@ -153,7 +162,7 @@
     <Exec Command="$(_Bun) build $(WebBuildArgs) --target=browser --format=esm --splitting --external=@xterm/xterm --external=@xterm/addon-fit --outdir=&quot;$(WebOutDir)&quot;" WorkingDirectory="$(_WebRoot)" />
     <ItemGroup Condition="'$(WebCopyAssets)' == 'true'">
       <_WebAsset Include="$(_XtermDir)package/lib/xterm.mjs;$(_XtermDir)package/css/xterm.css;$(_XtermAddonFitDir)package/lib/addon-fit.mjs" />
-      <_WebAsset Include="$(_BladesDir)package/css/blades.min.css" />
+      <_WebAsset Include="$(_BladesDir)package/css/blades.min.css;$(_SuttoDir)sutto.js" />
     </ItemGroup>
     <Copy Condition="'$(WebCopyAssets)' == 'true'" SourceFiles="@(_WebAsset)" DestinationFolder="$(WebOutDir)vendor/" />
 

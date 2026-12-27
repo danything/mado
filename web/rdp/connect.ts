@@ -123,24 +123,33 @@ const defaultOpeners = (): TransportOpeners => ({
  * WebTransport が使えれば次に試し、開けなければ WebSocket にする。
  * WebTransport には Cookie が付かないので、/wt?token= にトークンを付ける。サーバーは CONNECT でトークンを使い、
  * RDCleanPath の要求にも同じトークンを求める。WebSocket に移るときは、newToken があればトークンを取り直す。
- * 返す token は RDCleanPath の要求に入れるもの
+ * 返す token は RDCleanPath の要求に入れるもの。signal が中止になったら、次の道は試さない
  */
 export async function openTransport(
   o: Pick<
     ConnectOptions,
-    "url" | "wt" | "rtc" | "token" | "newToken" | "onLog"
+    "url" | "wt" | "rtc" | "token" | "newToken" | "onLog" | "signal"
   >,
   openers: TransportOpeners = defaultOpeners(),
 ): Promise<{ stream: Transport; kind: TransportKind; token: string }> {
   const log = o.onLog ?? (() => {});
   let token = o.token;
+  const live = () => {
+    if (o.signal?.aborted) throw new Error(ABORTED);
+  };
+  live();
   if (o.rtc && openers.rtc) {
     try {
-      return { stream: await openers.rtc(o.rtc), kind: "WebRTC", token };
+      return {
+        stream: await openers.rtc({ ...o.rtc, signal: o.signal }),
+        kind: "WebRTC",
+        token,
+      };
     } catch (e) {
       log(
         `WebRTC でつなげないので mado の中継にする (${e instanceof Error ? e.message : e})`,
       );
+      live();
     }
   }
   if (o.wt && openers.wt) {
@@ -157,7 +166,9 @@ export async function openTransport(
       log(
         `WebTransport が使えないので WebSocket にする (${e instanceof Error ? e.message : e})`,
       );
+      live();
       if (o.newToken) token = await o.newToken();
+      live();
     }
   }
   return { stream: await openers.ws(o.url), kind: "WebSocket", token };

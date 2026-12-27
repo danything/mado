@@ -45,6 +45,8 @@ export class WsmanClient {
     private readonly username: string,
     private readonly password: string,
     private readonly fetchFn: FetchLike = (u, i) => fetch(u, i),
+    /** 中止になったら、途中のものも、続きの手順も送らない */
+    private readonly signal?: AbortSignal,
   ) {}
 
   get url(): string {
@@ -75,6 +77,7 @@ export class WsmanClient {
         body,
         credentials: "same-origin",
         cache: "no-store",
+        signal: this.signal,
       });
       const amtAuth = res.headers.get("x-amt-authenticate");
       if (res.status === 401 && !amtAuth)
@@ -127,21 +130,28 @@ export class WsmanClient {
   /**
    * 次の起動を IDE-R の CD からにして、電源を入れる(入っていればリセットする)。
    * 手順は MeshCentral と同じ: AMT_BootSettingData を読んで UseIDER を立てて書き戻す → SetBootConfigRole → 起動の順を空に → 電源。
-   * どれも AMT 9 にある操作。IDE-R のセッションは先に開いておく(view.ts)
+   * どれも AMT 9 にある操作。IDE-R のセッションは先に開いておく(view.ts)。
+   * live は 1 手ごとに呼び、IDE-R が終わっていたら例外にする(CD の無いまま、リセットだけが届かないように)
    */
-  async bootFromIder(): Promise<{ state: number; result?: number }> {
+  async bootFromIder(
+    live: () => void = () => {},
+  ): Promise<{ state: number; result?: number }> {
     const settings = await this.call(getBootSettings());
+    live();
     await this.expectZero(
       await this.call(putBootSettingsForIder(settings)),
       "起動の設定(AMT_BootSettingData)",
       false,
     );
+    live();
     await this.expectZero(
       await this.call(setBootConfigRole()),
       "SetBootConfigRole",
     );
+    live();
     await this.expectZero(await this.call(clearBootOrder()), "ChangeBootOrder");
     const state = isOn((await this.power()).state) ? 10 : 2;
+    live();
     return { state, result: await this.changePower(state) };
   }
 
