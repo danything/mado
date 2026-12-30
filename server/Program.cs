@@ -515,7 +515,9 @@ app.MapPost("/api/wake/{name}", async (HttpContext ctx, string name) =>
     var by = target.WakeVia is null ? "mado" : $"agent {target.WakeVia}";
     try
     {
-        await (target.WakeVia is { } via ? agents.Wake(via, mac, ctx.RequestAborted) : WakeOnLan.Send(mac, ctx.RequestAborted));
+        // ブラウザが閉じても最後まで動かし、送ったことをログに残す(Talos の電源の操作と同じ)
+        var stopping = app.Lifetime.ApplicationStopping;
+        await (target.WakeVia is { } via ? agents.Wake(via, mac, stopping) : WakeOnLan.Send(mac, stopping));
         log.Write($"{user.Name}: wake {target.Name} ({by}) を送った");
         return Results.NoContent();
     }
