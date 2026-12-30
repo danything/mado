@@ -126,13 +126,15 @@
         <li><button type="button" class="secondary" id="ider-stop" hidden>IDE-R を終了</button></li>
         @* SOL・IDE-R の受け口(AMT_RedirectionService)が無効なときだけ出す *@
         <li><button type="button" class="secondary" id="amt-enable-redirection" hidden>SOL・IDE-R を有効にする</button></li>
+        @* 有線の IPv4 の設定(docs/amt-ip.md) *@
+        <li><button type="button" class="secondary" id="amt-ip">IP の設定</button></li>
         <li><button type="button" class="secondary" id="amt-sol" data-amt="sol"@Markup.Attr("hidden", Model.Inside ? "" : null)>SOL に接続</button></li>
         <li><button type="button" class="secondary" data-amt="close">閉じる</button></li>
       </ul>
     </nav>
     <div id="sol" class="tty"></div>
   </section>
-  @* 「ISO から起動」と「SOL・IDE-R を有効にする」の前に出す(amt/view.ts の ask) *@
+  @* 「ISO から起動」「SOL・IDE-R を有効にする」「IP の設定」の前に出す(amt/view.ts の ask) *@
   <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-lead">
     <article>
       <header>
@@ -145,6 +147,33 @@
           <button value="ok"></button>
         </form>
       </footer>
+    </article>
+  </dialog>
+  @* 「IP の設定」(amt/view.ts の askIp)。間違いは「確認」のときに .note に出す *@
+  <dialog id="ip-dialog" aria-labelledby="ip-title">
+    <article>
+      <header>
+        <h2 id="ip-title">@Model.Name: IP の設定(有線の IPv4)</h2>
+      </header>
+      <form method="dialog" id="ip-form" autocomplete="off" novalidate>
+        <div class="choices" role="radiogroup" aria-label="割り当て">
+          <label><input type="radio" name="mode" value="dhcp" /> DHCP</label>
+          <label><input type="radio" name="mode" value="static" /> 固定</label>
+        </div>
+        <fieldset aria-label="固定の設定">
+          <label><input name="ip" inputmode="decimal" placeholder=" " /><span>IP アドレス</span></label>
+          <label><input name="mask" inputmode="decimal" placeholder=" " /><span>サブネットマスク</span></label>
+          <label><input name="gateway" inputmode="decimal" placeholder=" " /><span>ゲートウェイ(無ければ空)</span></label>
+          <label><input name="dns1" inputmode="decimal" placeholder=" " /><span>DNS 1(無ければ空)</span></label>
+          <label><input name="dns2" inputmode="decimal" placeholder=" " /><span>DNS 2(無ければ空)</span></label>
+        </fieldset>
+        <p class="note" data-kind="error" role="alert"></p>
+        <div class="buttons">
+          @* Enter では「確認」(先にある送信ボタン)。見た目の並びは CSS で逆にする *@
+          <button value="ok">確認</button>
+          <button class="secondary" value="cancel">取消</button>
+        </div>
+      </form>
     </article>
   </dialog>
 }

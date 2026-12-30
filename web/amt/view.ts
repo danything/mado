@@ -8,6 +8,18 @@ import { gray, openTerminal, type Tty, type Xterm } from "../term.ts";
 import { TwoPress } from "../two-press.ts";
 import { LoginRequired, WsmanClient } from "./client.ts";
 import { IderSession } from "./ider.ts";
+import {
+  type AddressKey,
+  changeIp,
+  checkIp,
+  getIp,
+  ipChanges,
+  type IpSettings,
+  ipSettings,
+  type IpState,
+  ipText,
+  parseIp,
+} from "./ip.ts";
 import { SolSession } from "./redirect.ts";
 import { SerialText } from "./serial-text.ts";
 import {
@@ -128,6 +140,15 @@ export class AmtView {
   private readonly iderBoot = $<HTMLButtonElement>("#ider-boot");
   private readonly iderStop = $<HTMLButtonElement>("#ider-stop");
   private ider?: IderSession;
+  private iderStarting = false;
+  /** SOL・IDE-R を有効にしている間 */
+  private enabling = false;
+  private readonly ipButton = $<HTMLButtonElement>("#amt-ip");
+  private readonly ipDialog = $<HTMLDialogElement>("#ip-dialog");
+  /** IP の設定を読んでいるか、変えている間 */
+  private ipBusy = false;
+  /** 電源の状態の読み直しを止めている。IP の設定を変えている間と、変えたあと届かなくなったとき */
+  private paused = false;
   private readonly enableRedirectionButton = $<HTMLButtonElement>(
     "#amt-enable-redirection",
   );
@@ -240,6 +261,8 @@ export class AmtView {
     )
       return;
     const b = this.enableRedirectionButton;
+    this.enabling = true;
+    this.lock();
     b.setAttribute("aria-busy", "true");
     try {
       await this.wsman.enableRedirection();
@@ -248,6 +271,8 @@ export class AmtView {
       this.handle(e);
     } finally {
       b.removeAttribute("aria-busy");
+      this.enabling = false;
+      if (!this.done) this.lock();
     }
     if (
       (await this.checkRedirection()) &&
@@ -280,7 +305,154 @@ export class AmtView {
     else if (b === this.iderBoot) this.iderFile.click();
     else if (b === this.enableRedirectionButton) void this.enableRedirection();
     else if (b === this.iderStop) this.ider?.close();
+    else if (b === this.ipButton) void this.changeIp();
   };
+
+  // ---- IP の設定(docs/amt-ip.md) ----
+
+  /** 今の設定を読んで窓に出し、変わる項目を確かめてから書き込んで、読み直した結果を出す */
+  private async changeIp(): Promise<void> {
+    if (this.ipBusy) return;
+    this.ipBusy = true;
+    this.lock();
+    this.ipButton.setAttribute("aria-busy", "true");
+    const inside = this.deps.inside;
+    try {
+      const before = parseIp(await this.wsman.call(getIp()));
+      this.live();
+      // 前の変更のあと届かなくなって止めていたら、読めたので戻す
+      this.paused = false;
+      this.ipButton.removeAttribute("aria-busy");
+      const want = await this.askIp(before);
+      if (!want) return;
+      const changes = ipChanges(before, want);
+      if (changes.length === 0) {
+        this.note("変わる項目がないので、何も送っていません");
+        return;
+      }
+      const notes = [
+        want.dhcp &&
+          "OS も DHCP なら、変えたあと OS でも IP アドレスを取り直してください。取り直さないと、AMT が別の IP アドレスを取ることがあります。",
+        !inside &&
+          "IP アドレスが変わると、今の接続は切れます。mado.json の host も新しい IP アドレスに直して、mado を再起動してください。",
+      ].filter((s) => typeof s === "string");
+      if (
+        !(await this.ask(
+          `${this.login.target}: IP の設定を変更`,
+          [changes.join("\n"), ...notes].join("\n\n"),
+          "変更する",
+          true,
+        ))
+      )
+        return;
+      this.paused = true;
+      clearTimeout(this.poll);
+      this.ipButton.setAttribute("aria-busy", "true");
+      this.note("IP の設定を変更しています…(1 分ほどかかることがあります)");
+      const r = await changeIp(this.wsman, want, () => this.live());
+      if (!r.state) {
+        // 電源の状態も読めず、この文が消えるだけなので、読み直しは止めたままにする
+        this.note(
+          "変更できたかは確かめられませんでした。" +
+            (r.error ? `${r.error.message}。` : "") +
+            "少し待って開き直してください" +
+            (inside || r.error || (!want.dhcp && want.ip === before.ip)
+              ? ""
+              : `。つながらなければ、mado.json の host を${want.dhcp ? " DHCP で付いた IP アドレス(ルーターなどで調べられます)" : ` ${want.ip} `}に直して mado を再起動してください`),
+          "warn",
+        );
+        return;
+      }
+      this.paused = false;
+      if (!r.done)
+        this.note(
+          `頼んだとおりになっていません(今の値 → 頼んだ値): ${
+            ipChanges(r.state, want).join("、") ||
+            "OS と同じ固定 IP を使う設定が残っています"
+          }`,
+          "error",
+        );
+      else
+        this.note(
+          `変更しました(${ipText(r.state)})` +
+            (inside
+              ? "。LAN から届くかは確かめていません"
+              : r.state.ip !== before.ip
+                ? "。mado.json の host も直してください"
+                : ""),
+          r.state.ip ? "ok" : "warn",
+        );
+    } catch (e) {
+      this.paused = false;
+      this.handle(e);
+    } finally {
+      if (!this.done) {
+        this.ipBusy = false;
+        this.ipButton.removeAttribute("aria-busy");
+        this.lock();
+        this.schedule(POLL_MS);
+      }
+    }
+  }
+
+  /** 今の設定を欄に入れて出す。「確認」なら入れた値、取消なら undefined */
+  private askIp(before: IpState): Promise<IpSettings | undefined> {
+    const d = this.ipDialog;
+    const form = d.querySelector("form") as HTMLFormElement;
+    const error = d.querySelector(".note") as HTMLElement;
+    const fields = d.querySelector("fieldset") as HTMLFieldSetElement;
+    const input = (name: string) =>
+      form.elements.namedItem(name) as HTMLInputElement;
+    const mode = form.elements.namedItem("mode") as RadioNodeList;
+    const keys = [...fields.querySelectorAll("input")].map(
+      (i) => i.name as AddressKey,
+    );
+    const read = () =>
+      ipSettings(
+        mode.value === "dhcp",
+        Object.fromEntries(keys.map((k) => [k, input(k).value])),
+      );
+    mode.value = before.dhcp ? "dhcp" : "static";
+    for (const k of keys) input(k).value = before[k];
+    const onInput = () => {
+      fields.disabled = mode.value === "dhcp";
+      error.textContent = "";
+    };
+    onInput();
+    const onSubmit = (e: SubmitEvent) => {
+      if ((e.submitter as HTMLButtonElement | null)?.value === "cancel") return;
+      const bad = checkIp(read());
+      if (!bad) return;
+      e.preventDefault();
+      error.textContent = bad.message;
+      input(bad.key).focus();
+    };
+    form.addEventListener("input", onInput);
+    form.addEventListener("submit", onSubmit);
+    d.returnValue = "";
+    return new Promise((resolve) => {
+      d.addEventListener(
+        "close",
+        () => {
+          form.removeEventListener("input", onInput);
+          form.removeEventListener("submit", onSubmit);
+          resolve(d.returnValue === "ok" ? read() : undefined);
+          // 押したボタンは変え終わるまで押せず、焦点を戻せないので、ほかの窓と同じく端末に移す
+          this.tty?.term.focus();
+        },
+        { once: true },
+      );
+      d.showModal();
+    });
+  }
+
+  /** IP の設定と、IDE-R・SOL と IDE-R の有効化は、片方の間もう片方を押せなくする(IP が変わると CD が抜ける。確かめる窓も重ねない) */
+  private lock(): void {
+    const ider = !!this.ider || this.iderStarting;
+    this.iderBoot.disabled = ider || this.ipBusy;
+    this.enableRedirectionButton.disabled = this.ipBusy;
+    this.ipButton.disabled = ider || this.ipBusy || this.enabling;
+  }
 
   private onFile = () => {
     const file = this.iderFile.files?.[0];
@@ -314,7 +486,8 @@ export class AmtView {
       ))
     )
       return;
-    this.iderBoot.disabled = true;
+    this.iderStarting = true;
+    this.lock();
     this.iderBoot.setAttribute("aria-busy", "true");
     this.note("IDE-R を準備しています…");
     let ider: IderSession | undefined;
@@ -346,7 +519,7 @@ export class AmtView {
         this.ider = undefined;
         window.removeEventListener("beforeunload", keepOpen);
         this.iderStop.hidden = true;
-        this.iderBoot.disabled = false;
+        this.lock();
         this.note(`IDE-R を終了しました: ${reason}`);
       });
       const r = await this.wsman.bootFromIder(() => {
@@ -373,13 +546,14 @@ export class AmtView {
         );
     } finally {
       this.iderBoot.removeAttribute("aria-busy");
-      this.iderBoot.disabled = !!this.ider;
+      this.iderStarting = false;
+      if (!this.done) this.lock();
     }
   }
 
   private schedule(ms: number): void {
     clearTimeout(this.poll);
-    if (this.done) return;
+    if (this.done || this.paused) return;
     this.poll = setTimeout(() => void this.refresh(), ms);
   }
 
@@ -388,7 +562,7 @@ export class AmtView {
       this.info = await this.wsman.power();
       this.renderPower();
     } catch (e) {
-      this.handle(e);
+      if (!this.paused) this.handle(e);
     }
     if (!this.root.hidden) this.schedule(POLL_MS);
   }
@@ -587,6 +761,9 @@ export class AmtView {
     window.removeEventListener("beforeunload", keepOpen);
     this.iderStop.hidden = true;
     this.iderBoot.disabled = false;
+    this.ipButton.disabled = false;
+    this.ipButton.removeAttribute("aria-busy");
+    this.enableRedirectionButton.disabled = false;
     this.iderFile.removeEventListener("change", this.onFile);
     this.power?.dispose();
     this.power = undefined;

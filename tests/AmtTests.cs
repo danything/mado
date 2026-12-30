@@ -167,6 +167,8 @@ public class AmtTests
     public async Task 電源の操作でない本文はログに残さない()
     {
         Assert.IsNull(Amt.PowerRequest("<Enumerate/>"u8));
+        Assert.IsTrue(Amt.IsIpChange("<a:Action>http://schemas.xmlsoap.org/ws/2004/09/transfer/Put</a:Action><r:AMT_EthernetPortSettings>"u8));
+        Assert.IsFalse(Amt.IsIpChange("<a:Action>http://schemas.xmlsoap.org/ws/2004/09/transfer/Get</a:Action><w:ResourceURI>…/AMT_EthernetPortSettings<"u8));
         Assert.AreEqual("10", Amt.PowerRequest("<h:RequestPowerStateChange_INPUT><h:PowerState> 10 </h:PowerState>"u8));
     }
 

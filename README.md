@@ -1,7 +1,7 @@
 # mado
 
 OIDC でログインして、ブラウザから RDP するゲートウェイ。Windows のサービスとして動き、MSI で入れる。Linux のコンテナでリバースプロキシの後ろにも置ける(下の「コンテナで動かす」)。
-Intel AMT の機械も並べられ、電源の操作、SOL(シリアルの端末)、IDE-R(手元の ISO を CD として見せて起動する)が使える([docs/amt.md](docs/amt.md))。
+Intel AMT の機械も並べられ、電源の操作、SOL(シリアルの端末)、IDE-R(手元の ISO を CD として見せて起動する)、IP の設定の変更が使える([docs/amt.md](docs/amt.md))。
 Talos のノードも並べられ、ノードの様子(CPU・メモリ・サービス・プロセス・ログ)を mado が Talos API から読んで画面に並べる(AMT の認証は要らない。[docs/talos.md](docs/talos.md))。
 つなぐ先の一覧には、応答があるか(ping)と、止まっている PC の「起動」(Wake-on-LAN)が出る([docs/ping-wol.md](docs/ping-wol.md))。
 

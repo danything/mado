@@ -5,6 +5,7 @@ import { concat, Reader, Writer } from "../rdp/bytes.ts";
 import { StreamClosed, type Transport } from "../rdp/stream.ts";
 import { digestResponse, parseDigestParams } from "./digest.ts";
 import { AUTH, MSG, REDIRECT_URI } from "./redirect.ts";
+import { instanceFields } from "./wsman.ts";
 
 export const FAKE = {
   username: "admin",
@@ -113,6 +114,25 @@ export class FakeWsman {
   redirection = { listener: true, state: 32771 };
   /** リダイレクトの設定の操作(state / put)。put に AccessLog が入っていたら put-bad */
   readonly redirectionOps: string[] = [];
+  /** 有線の IP の設定(AMT_EthernetPortSettings の Get の並び。繰り返しの欄もある)。Put で書き換わる */
+  network: [string, string][] = [
+    ["DHCPEnabled", "false"],
+    ["DefaultGateway", "10.0.0.1"],
+    ["ElementName", "Intel(r) AMT Ethernet Port Settings"],
+    ["IPAddress", "10.0.0.3"],
+    ["InstanceID", "Intel(r) AMT Ethernet Port Settings 0"],
+    ["IpSyncEnabled", "false"],
+    ["LinkIsUp", "true"],
+    ["LinkPolicy", "1"],
+    ["LinkPolicy", "14"],
+    ["MACAddress", "00-00-5e-00-53-03"],
+    ["PrimaryDNS", "10.0.0.1"],
+    ["SecondaryDNS", "0.0.0.0"],
+    ["SharedDynamicIP", "true"],
+    ["SharedMAC", "true"],
+    ["SharedStaticIp", "false"],
+    ["SubnetMask", "255.255.255.0"],
+  ];
   /** 届いた Authorization(そのまま届いたかを見る) */
   readonly authorizations: string[] = [];
   private nonce = "";
@@ -176,6 +196,48 @@ export class FakeWsman {
     return { status: 200, body: this.soap(req.body) };
   }
 
+  /** 有線の口(InstanceID の末尾 0)だけに答える。DHCP で IP の欄が来たら、本物と同じく断る */
+  private ethernet(body: string): string {
+    const name = "AMT_EthernetPortSettings";
+    const bad = (text: string) =>
+      envelopeOf(
+        `<a:Fault><a:Code><a:Value>a:Sender</a:Value></a:Code><a:Reason><a:Text xml:lang="en-US">${text}</a:Text></a:Reason></a:Fault>`,
+      );
+    if (
+      !body.includes(
+        '<w:Selector Name="InstanceID">Intel(r) AMT Ethernet Port Settings 0</w:Selector>',
+      )
+    )
+      return bad("No such instance");
+    if (body.includes("transfer/Put")) {
+      const sent = instanceFields(body, name);
+      const get = (k: string) => sent.find(([n]) => n === k)?.[1];
+      const dhcp = get("DHCPEnabled") === "true";
+      if (
+        sent.some(([k]) => k === "MACAddress" || k === "SharedDynamicIP") ||
+        sent.filter(([k]) => k === "LinkPolicy").length !== 2 ||
+        dhcp === (get("IPAddress") !== undefined)
+      )
+        return bad("InvalidRepresentation");
+      this.network = [
+        ...sent,
+        ["MACAddress", "00-00-5e-00-53-03"],
+        ["SharedDynamicIP", "true"],
+        ...(dhcp
+          ? ([
+              ["IPAddress", "10.0.0.50"],
+              ["SubnetMask", "255.255.255.0"],
+            ] as [string, string][])
+          : []),
+      ];
+    }
+    return envelopeOf(
+      `<g:${name} xmlns:g="http://intel.com/wbem/wscim/1/amt-schema/1/${name}">` +
+        this.network.map(([k, v]) => `<g:${k}>${v}</g:${k}>`).join("") +
+        `</g:${name}>`,
+    );
+  }
+
   private soap(body: string): string {
     if (body.includes("/enumeration/Enumerate"))
       return envelopeOf(
@@ -225,6 +287,7 @@ export class FakeWsman {
           `<g:SystemName>Intel(r) AMT</g:SystemName></g:AMT_RedirectionService>`,
       );
     }
+    if (body.includes("AMT_EthernetPortSettings")) return this.ethernet(body);
     if (body.includes("transfer/Get") && body.includes("AMT_BootSettingData"))
       return envelopeOf(
         `<g:AMT_BootSettingData xmlns:g="http://intel.com/wbem/wscim/1/amt-schema/1/AMT_BootSettingData">` +

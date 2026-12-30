@@ -31,6 +31,16 @@ export class AmtAuthError extends Error {}
 /** mado のログインが切れた */
 export class LoginRequired extends Error {}
 
+/** AMT か mado に届かなかった。mado の 502 は AMT から返事が無く、503 は送る道が無い。status が無ければ mado に届いていない */
+export class Unreachable extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 /** AMT の Digest で使う uri。mado はこの道にしか送らない */
@@ -71,6 +81,10 @@ export class WsmanClient {
           this.nc,
         );
       }
+      const lost = (e: unknown) => {
+        if (this.signal?.aborted) throw e;
+        throw new Unreachable(e instanceof Error ? e.message : String(e));
+      };
       const res = await this.fetchFn(this.url, {
         method: "POST",
         headers,
@@ -78,7 +92,7 @@ export class WsmanClient {
         credentials: "same-origin",
         cache: "no-store",
         signal: this.signal,
-      });
+      }).catch(lost);
       const amtAuth = res.headers.get("x-amt-authenticate");
       if (res.status === 401 && !amtAuth)
         throw new LoginRequired("mado のログインが切れました");
@@ -96,14 +110,14 @@ export class WsmanClient {
         retried = true;
         continue;
       }
-      const text = await res.text();
+      const text = await res.text().catch(lost);
       if (!res.ok) {
         const f = fault(text);
-        throw new Error(
-          f
-            ? `AMT: ${f}`
-            : `AMT の WS-Man がエラーを返しました(${res.status}): ${text.slice(0, 200)}`,
-        );
+        if (f) throw new Error(`AMT: ${f}`);
+        const message = `AMT の WS-Man がエラーを返しました(${res.status}): ${text.slice(0, 200)}`;
+        throw res.status === 502 || res.status === 503
+          ? new Unreachable(message, res.status)
+          : new Error(message);
       }
       const f = fault(text);
       if (f) throw new Error(`AMT: ${f}`);
