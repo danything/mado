@@ -10,10 +10,10 @@
   -->
   <PropertyGroup>
     <!-- renovate: datasource=github-releases depName=libdatachannel packageName=paullouisageneau/libdatachannel extractVersion=^v(?<version>.+)$ -->
-    <LibDataChannelVersion>0.25.0</LibDataChannelVersion>
-    <LibDataChannelSha256WinX64>sha256:9b7b0bc1446af329290adccde2bc17034991b09ec23321e64115ac8fd9330e52</LibDataChannelSha256WinX64>
+    <LibDataChannelVersion>0.25.1</LibDataChannelVersion>
+    <LibDataChannelSha256WinX64>sha256:561b77285cc2f248182611131fbeb5f7811ee881e39a80ef74e741ffc4e15d7b</LibDataChannelSha256WinX64>
     <!-- ソース(サブモジュールごと)。e2e の Linux で作るときに tools/wt-e2e/agent.sh が読む -->
-    <LibDataChannelSha256Source>sha256:237bef682765b9cdc455b705618e2bae9468bb68673ce5c4b1c510dad978beff</LibDataChannelSha256Source>
+    <LibDataChannelSha256Source>sha256:9c9e27c0c595437ad5a823a31dff29d3d449ce59a9718ec3e836447adbfd4928</LibDataChannelSha256Source>
   </PropertyGroup>
 
   <PropertyGroup>
