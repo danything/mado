@@ -108,6 +108,8 @@ public class AmtTests
         // 2b. 中からの道: host の無い先を、エージェントの中継で同じ偽の AMT に届ける(Digest もそのまま)
         checks.Check(S("i1") == "2" && S("i2") == "0" && S("i3") == "8" && S("i4") == "0",
             $"中から電源の状態を読んで切って入れる ({S("i1")} {S("i2")} {S("i3")} {S("i4")} {(r.TryGetProperty("inside", out var ie) ? ie : "")})");
+        // 2c. IP の設定を、中からと外からの両方の道で変える
+        checks.Check(r.TryGetProperty("ip", out var ip) && ip.GetString() == "10.0.0.3 true 10.0.1.3 true 10.0.0.3", $"IP の設定を変えて読み直す ({ip})");
         // 6b. 中からは SOL・IDE-R の中継をしない
         checks.Check(S("insideToken") == "token rejected", $"中からの先のトークンは /ws/amt で断る ({S("insideToken")})");
         var insidePage = await (await http.SendAsync(Request(HttpMethod.Get, "/amt/z440-inside", cookie, null), TestContext.CancellationToken)).Content.ReadAsStringAsync(TestContext.CancellationToken);
@@ -220,6 +222,13 @@ public class AmtTests
             out.i2 = await inside.changePower(8);
             out.i3 = (await inside.power()).state;
             out.i4 = await inside.changePower(2);
+            // IP の設定(docs/amt-ip.md): 中から固定で変え、外から元に戻す。どちらも読み直した結果
+            const { changeIp, getIp, parseIp } = await import("/__e2e/amt/ip.js");
+            const before = parseIp(await inside.call(getIp()));
+            const want = { ...before, ip: "10.0.1.3", gateway: "10.0.1.1" };
+            const i = await changeIp(inside, want);
+            const o = await changeIp(amt, before);
+            out.ip = [before.ip, i.done, i.state?.ip, o.done, o.state?.ip].join(" ");
           } catch (e) {
             out.inside = String(e);
           }
@@ -340,6 +349,38 @@ public class AmtTests
             Console.WriteLine($"status: {await page.TextContentAsync("#status")}");
             throw;
         }
+    }
+
+    /// <summary>「IP の設定」の窓で IP アドレスを変え、確認の窓と結果の文を見て、最後の番号を元に戻す(docs/amt-ip.md)</summary>
+    static async Task ChangeIp(IPage page, bool inside)
+    {
+        var tag = inside ? "-inside" : "";
+        async Task Change(string ip, string from)
+        {
+            await page.ClickAsync("#amt-ip");
+            await page.WaitForSelectorAsync("#ip-dialog[open]");
+            if (await page.InputValueAsync("#ip-form [name=ip]") != from) Fail("今の IP アドレスが欄に入っていない");
+            // 間違いは、その欄に戻して理由を出す
+            await page.FillAsync("#ip-form [name=ip]", "10.0.0.255");
+            await page.Keyboard.PressAsync("Enter");
+            await page.WaitForFunctionAsync("() => document.querySelector(\"#ip-form .note\")?.textContent !== \"\" && document.activeElement?.name === \"ip\"");
+            await page.FillAsync("#ip-form [name=ip]", ip);
+            await page.WaitForTimeoutAsync(400);
+            await page.ScreenshotAsync(new() { Path = E2E.Out($"amt-ip{tag}.png") });
+            await page.ClickAsync("#ip-form button[value=ok]");
+            await page.WaitForSelectorAsync("#confirm[open]");
+            var lead = await page.TextContentAsync("#confirm-lead") ?? "";
+            if (!lead.Contains($"IP アドレス: {from} → {ip}") || lead.Contains("mado.json") == inside) Fail($"確認の窓: {lead}");
+            await page.WaitForTimeoutAsync(400);
+            await page.ScreenshotAsync(new() { Path = E2E.Out($"amt-ip-confirm{tag}.png") });
+            await page.ClickAsync("#confirm button[value=ok]");
+            if (!await page.IsDisabledAsync("#amt-ip") || !await page.IsDisabledAsync("#ider-boot")) Fail("変えている間も押せる");
+            await page.WaitForFunctionAsync("(ip) => document.querySelector(\"#amt-status\")?.textContent?.startsWith(`変更しました(固定・${ip})`)", ip, new() { Timeout = 30000 });
+            Console.WriteLine($"IP の設定: {await page.TextContentAsync("#amt-status")}");
+            await page.ScreenshotAsync(new() { Path = E2E.Out($"amt-ip-done{tag}.png") });
+        }
+        await Change("10.0.0.4", "10.0.0.3");
+        await Change("10.0.0.3", "10.0.0.4");
     }
 
     static async Task CloseAmt(IPage page)
@@ -700,6 +741,8 @@ public class AmtTests
         await page.ScreenshotAsync(new() { Path = E2E.Out("amt-view.png") });
         // 切れているので「電源オン」だけが出ている。1 回押しで入る
         await PowerOn();
+        await ChangeIp(page, inside: false);
+
         // IDE-R: 「ISO から起動」で ISO を選ぶと、確認の窓のあと、受け付けたと出る
         var iso = new byte[64 * 2048];
         for (var i = 0; i < iso.Length; i++) iso[i] = (byte)(((i >> 11) + i) % 251);
@@ -712,6 +755,14 @@ public class AmtTests
         Console.WriteLine($"IDE-R: {await page.TextContentAsync("#amt-status")}");
         await page.ScreenshotAsync(new() { Path = E2E.Out("ider.png") });
         await CloseAmt(page);
+
+        // 中からの道(host の無い先)の画面でも、IP の設定を変えられる
+        var insidePage = await NewPage(browser);
+        await Choose(insidePage, "z440-inside");
+        await insidePage.FillAsync("input[name=password]", Password);
+        await OpenAmt(insidePage);
+        await ChangeIp(insidePage, inside: true);
+        await insidePage.Context.CloseAsync();
 
         // ---- ユーザー名とパスワードの保存 ----
         // つながったので保存してある。戻ると欄に入っていて、チェックが入り、「保存を消去」が出る

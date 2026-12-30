@@ -7,7 +7,12 @@ import {
   serveIder,
   serveRedirect,
 } from "./amt.fixture.ts";
-import { AmtAuthError, LoginRequired, WsmanClient } from "./client.ts";
+import {
+  AmtAuthError,
+  LoginRequired,
+  Unreachable,
+  WsmanClient,
+} from "./client.ts";
 import {
   authorization,
   digestResponse,
@@ -16,6 +21,16 @@ import {
   parseDigestParams,
 } from "./digest.ts";
 import { IderSession } from "./ider.ts";
+import {
+  changeIp,
+  checkIp,
+  getIp,
+  ipChanges,
+  type IpSettings,
+  ipSettings,
+  parseIp,
+  putIp,
+} from "./ip.ts";
 import {
   AUTH,
   digestAnswer,
@@ -494,5 +509,240 @@ describe("リダイレクトの受け口", () => {
       ),
     ).toContain("SOL・IDE-R を有効にする");
     expect(explainRedirectError(new Error("ほか"))).toBe("ほか");
+  });
+});
+
+describe("IP の設定", () => {
+  const FIXED: IpSettings = {
+    dhcp: false,
+    ip: "10.0.1.3",
+    mask: "255.255.255.0",
+    gateway: "10.0.1.1",
+    dns1: "",
+    dns2: "",
+  };
+  const DHCP: IpSettings = { ...FIXED, dhcp: true };
+  const client = (amt: FakeWsman) =>
+    new WsmanClient("z", FAKE.username, FAKE.password, viaMado(amt));
+  /** 待たずに進む時計。待った時刻を残す */
+  const fakeClock = (onSleep: (now: number) => void = () => {}) => {
+    let t = 0;
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+        onSleep(t);
+      },
+    };
+  };
+  const set = (amt: FakeWsman, name: string, value: string) => {
+    amt.network = amt.network.map(([k, v]) => [k, k === name ? value : v]);
+  };
+
+  test("値の間違いを、その欄と一緒に返す", () => {
+    const bad = (s: Partial<IpSettings>) => checkIp({ ...FIXED, ...s })?.key;
+    expect(checkIp(FIXED)).toBeUndefined();
+    expect(checkIp({ ...DHCP, ip: "x" })).toBeUndefined();
+    expect(bad({ gateway: "" })).toBeUndefined();
+    expect(
+      bad({ ip: "10.0.1.6", mask: "255.255.255.252", gateway: "10.0.1.5" }),
+    ).toBeUndefined();
+    expect(bad({ ip: "" })).toBe("ip");
+    expect(bad({ ip: "10.0.1" })).toBe("ip");
+    expect(bad({ ip: "10.0.1.256" })).toBe("ip");
+    expect(bad({ ip: "10.0.1.03" })).toBe("ip");
+    // ネットワークアドレス・ブロードキャスト・ループバック・マルチキャスト
+    expect(bad({ ip: "10.0.1.0" })).toBe("ip");
+    expect(bad({ ip: "10.0.1.255" })).toBe("ip");
+    expect(bad({ ip: "127.0.0.1", gateway: "" })).toBe("ip");
+    expect(bad({ ip: "224.0.0.1", gateway: "" })).toBe("ip");
+    expect(bad({ mask: "" })).toBe("mask");
+    expect(bad({ mask: "255.0.255.0" })).toBe("mask");
+    expect(bad({ mask: "0.0.0.0" })).toBe("mask");
+    expect(bad({ mask: "255.255.255.254" })).toBe("mask");
+    expect(bad({ gateway: "10.0.2.1" })).toBe("gateway");
+    expect(bad({ gateway: "10.0.1.3" })).toBe("gateway");
+    expect(bad({ gateway: "10.0.1.255" })).toBe("gateway");
+    expect(bad({ dns1: "dns" })).toBe("dns1");
+  });
+
+  test("欄の 0.0.0.0 は空とみなし、DHCP なら欄を使わない", () => {
+    expect(
+      ipSettings(false, {
+        ip: " 10.0.1.3 ",
+        mask: "255.255.255.0",
+        gateway: "10.0.1.1",
+        dns1: "0.0.0.0",
+      }),
+    ).toEqual(FIXED);
+    expect(ipSettings(true, { ip: "10.0.1.3" })).toEqual({
+      ...DHCP,
+      ip: "",
+      mask: "",
+      gateway: "",
+    });
+  });
+
+  test("変わる項目だけを前と後で並べる", async () => {
+    const amt = new FakeWsman();
+    const before = parseIp(await client(amt).call(getIp()));
+    expect(before.dns2).toBe("");
+    expect(ipChanges(before, before)).toEqual([]);
+    expect(ipChanges(before, { ...before, ip: "10.0.0.4" })).toEqual([
+      "IP アドレス: 10.0.0.3 → 10.0.0.4",
+    ]);
+    expect(ipChanges(before, { ...before, dhcp: true })).toEqual([
+      "割り当て: 固定 → DHCP",
+      "IP アドレス: 10.0.0.3 → DHCP で決まるもの",
+    ]);
+    expect(
+      ipChanges({ ...before, shared: true }, { ...before, ip: "10.0.0.4" }).at(
+        -1,
+      ),
+    ).toBe("OS と同じ固定 IP を使う設定: あり → なし");
+    // IP アドレスを変えなければ、共有は残す
+    expect(
+      ipChanges({ ...before, shared: true }, { ...before, dns1: "" }),
+    ).toEqual(["DNS 1: 10.0.0.1 → なし"]);
+  });
+
+  test("Put は変える欄だけを直し、ほかの欄は残して、読み取り専用は送らない", async () => {
+    const amt = new FakeWsman();
+    set(amt, "SharedStaticIp", "true");
+    const current = await client(amt).call(getIp());
+    const sent = (want: IpSettings) =>
+      instanceFields(putIp(current, want), "AMT_EthernetPortSettings");
+    expect(sent(FIXED)).toEqual([
+      ["DHCPEnabled", "false"],
+      ["DefaultGateway", "10.0.1.1"],
+      ["ElementName", "Intel(r) AMT Ethernet Port Settings"],
+      ["IPAddress", "10.0.1.3"],
+      ["InstanceID", "Intel(r) AMT Ethernet Port Settings 0"],
+      ["IpSyncEnabled", "false"],
+      ["LinkIsUp", "true"],
+      ["LinkPolicy", "1"],
+      ["LinkPolicy", "14"],
+      ["PrimaryDNS", "0.0.0.0"],
+      ["SecondaryDNS", "0.0.0.0"],
+      ["SharedMAC", "true"],
+      ["SharedStaticIp", "false"],
+      ["SubnetMask", "255.255.255.0"],
+    ]);
+    const same = new Map(sent({ ...parseIp(current), dns1: "10.0.0.2" }));
+    expect(same.get("SharedStaticIp")).toBe("true");
+    const dhcp = new Map(sent(DHCP));
+    expect(dhcp.get("DHCPEnabled")).toBe("true");
+    expect(dhcp.get("SharedStaticIp")).toBe("false");
+    for (const k of [
+      "IPAddress",
+      "SubnetMask",
+      "DefaultGateway",
+      "PrimaryDNS",
+      "SecondaryDNS",
+    ])
+      expect(dhcp.has(k)).toBe(false);
+  });
+
+  test("書き込んで、頼んだとおりに読めたら終える", async () => {
+    const amt = new FakeWsman();
+    const c = client(amt);
+    const clock = fakeClock();
+    const r = await changeIp(c, FIXED, undefined, clock);
+    expect(r.done).toBe(true);
+    expect(r.state?.ip).toBe("10.0.1.3");
+    expect(clock.now()).toBe(10_000);
+    const d = await changeIp(c, DHCP, undefined, fakeClock());
+    expect(d.done).toBe(true);
+    expect(d.state?.ip).toBe("10.0.0.50");
+  });
+
+  test("DHCP で IP アドレスが付かなければ、最後まで待ってから無いまま返す", async () => {
+    const amt = new FakeWsman();
+    const clock = fakeClock(() => set(amt, "IPAddress", "0.0.0.0"));
+    const r = await changeIp(client(amt), DHCP, undefined, clock);
+    expect(r.done).toBe(true);
+    expect(r.state?.ip).toBe("");
+    expect(clock.now()).toBe(45_000);
+  });
+
+  test("値が変わっていなければ、done にしない", async () => {
+    const amt = new FakeWsman();
+    const old = amt.network;
+    const r = await changeIp(
+      client(amt),
+      FIXED,
+      undefined,
+      fakeClock(() => {
+        amt.network = old;
+      }),
+    );
+    expect(r.done).toBe(false);
+    expect(r.state?.ip).toBe("10.0.0.3");
+  });
+
+  /** n 回目(1 から)より後の要求を、mado がこの番号で断る */
+  const failing = (amt: FakeWsman, after: number, status: number) => {
+    const c = client(amt);
+    let n = 0;
+    return {
+      call: (body: string) =>
+        ++n > after
+          ? Promise.reject(new Unreachable("AMT に接続できません", status))
+          : c.call(body),
+    };
+  };
+
+  test("読めなくなったら、変わったとも変わっていないとも言わない", async () => {
+    // 1 度は古い値が読め、そのあと切り替わって届かなくなる
+    const amt = new FakeWsman();
+    const old = amt.network;
+    const clock = fakeClock((t) => {
+      if (t === 10_000) amt.network = old;
+    });
+    expect(
+      await changeIp(failing(amt, 3, 502), FIXED, undefined, clock),
+    ).toEqual({ done: false, state: undefined });
+    expect(clock.now()).toBe(45_000);
+  });
+
+  test("Put の返事が無くても読み直す。送れていなければ(503)すぐ終える", async () => {
+    const clock = fakeClock();
+    expect(
+      await changeIp(failing(new FakeWsman(), 1, 502), FIXED, undefined, clock),
+    ).toEqual({ done: false, state: undefined });
+    expect(clock.now()).toBe(45_000);
+    const early = fakeClock();
+    await expect(
+      changeIp(failing(new FakeWsman(), 1, 503), FIXED, undefined, early),
+    ).rejects.toThrow("接続できません");
+    expect(early.now()).toBe(0);
+  });
+
+  test("AMT が断ったら、読み直さずに理由を投げる", async () => {
+    const amt = new FakeWsman();
+    // LinkPolicy の数が合わないと、偽の AMT は断る
+    amt.network = amt.network.filter(([k]) => k !== "LinkPolicy");
+    const clock = fakeClock();
+    await expect(
+      changeIp(client(amt), FIXED, undefined, clock),
+    ).rejects.toThrow("InvalidRepresentation");
+    expect(clock.now()).toBe(0);
+  });
+
+  test("読み直しで認証が通らなければ、1 度でやめて理由を返す", async () => {
+    const c = client(new FakeWsman());
+    let n = 0;
+    const r = await changeIp(
+      {
+        call: (body) =>
+          ++n > 2 ? Promise.reject(new AmtAuthError("違います")) : c.call(body),
+      },
+      FIXED,
+      undefined,
+      fakeClock(),
+    );
+    expect(n).toBe(3);
+    expect(r.done).toBe(false);
+    expect(r.error?.message).toBe("違います");
   });
 });

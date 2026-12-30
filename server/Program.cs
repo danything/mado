@@ -405,21 +405,28 @@ app.MapPost("/api/amt/{name}/wsman", async (HttpContext ctx, string name) =>
         ms.Write(buf, 0, n);
     }
     var body = ms.ToArray();
+    var ipChange = Amt.IsIpChange(body);
     WsmanResponse r;
     try
     {
         r = await wsman.Send(target, route, ctx.Request.Headers.Authorization, ctx.Request.ContentType, body, ctx.RequestAborted);
     }
-    // ブラウザが切れて取り消されたときだけは上に投げる(返す相手がいない)
+    // ブラウザが切れて取り消されたときだけは上に投げる(返す相手がいない)。IP の設定は AMT に届いているかもしれないので残す
+    catch (OperationCanceledException) when (ipChange && ctx.RequestAborted.IsCancellationRequested)
+    {
+        log.Write($"{user.Name}: amt ip settings {target.Name} ({route}) 返事の前にブラウザが切れた");
+        throw;
+    }
     catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ctx.RequestAborted.IsCancellationRequested))
     {
-        log.Write($"{user.Name}: amt wsman {target.Name} ({route}) failed: {(route == AmtRoute.Inside ? Innermost(e) : e.Message)}");
+        log.Write($"{user.Name}: amt {(ipChange ? "ip settings" : "wsman")} {target.Name} ({route}) failed: {(route == AmtRoute.Inside ? Innermost(e) : e.Message)}");
         var where = route == AmtRoute.Inside ? $"{target.Machine} のエージェント経由" : $"{target.Host}:{target.Port}";
         return Text(502, $"AMT({where})に接続できません: {(e is OperationCanceledException ? "時間切れです" : route == AmtRoute.Inside ? Innermost(e) : e.Message)}");
     }
-    // 電源の操作は残す。Digest の 1 回目(401)は数えない
+    // 電源の操作と IP の設定の変更は残す。Digest の 1 回目(401)は数えない
     if (r.Status != 401 && Amt.PowerRequest(body) is { } state)
         log.Write($"{user.Name}: amt power {target.Name} ({route}) PowerState={state} → {r.Status}");
+    if (r.Status != 401 && ipChange) log.Write($"{user.Name}: amt ip settings {target.Name} ({route}) → {r.Status}");
     if (r.Authenticate is not null) ctx.Response.Headers["x-amt-authenticate"] = r.Authenticate;
     ctx.Response.StatusCode = r.Status;
     ctx.Response.ContentType = r.ContentType ?? "application/octet-stream";

@@ -36,6 +36,10 @@ internal static partial class Amt
         return m.Success ? m.Groups[1].Value : "?";
     }
 
+    /// <summary>IP の設定の変更(AMT_EthernetPortSettings の Put。docs/amt-ip.md)か。ログに残すため</summary>
+    public static bool IsIpChange(ReadOnlySpan<byte> body) =>
+        body.IndexOf("/transfer/Put"u8) >= 0 && body.IndexOf("AMT_EthernetPortSettings"u8) >= 0;
+
     [GeneratedRegex(@"<(?:\w+:)?PowerState>\s*(\d+)\s*<")]
     private static partial Regex PowerStateRe();
 }
@@ -44,7 +48,7 @@ internal static partial class Amt
 internal sealed record WsmanResponse(int Status, string? Authenticate, string? ContentType, byte[] Body);
 
 /// <summary>
-/// WS-Man の SOAP を、決まった AMT の /wsman にだけ送る。本文は見ない(電源の操作をログに残すときだけ読む)。
+/// WS-Man の SOAP を、決まった AMT の /wsman にだけ送る。本文は見ない(電源の操作と IP の設定の変更をログに残すときだけ読む)。
 /// Authorization はブラウザが計算した Digest をそのまま付け、AMT の WWW-Authenticate はそのまま返す。
 /// 中からの道(docs/amt-local.md)では、HTTP の接続をエージェントの中継(openInside が返す流れ)の上に張る。宛先はエージェントが決める。
 /// </summary>

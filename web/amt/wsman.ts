@@ -228,13 +228,13 @@ export function returnValueText(v: number | undefined): string {
 
 // ---- IDE-R から起動する(次の 1 回だけ) ----
 
-const AMT_SCHEMA = "http://intel.com/wbem/wscim/1/amt-schema/1/";
+export const AMT_SCHEMA = "http://intel.com/wbem/wscim/1/amt-schema/1/";
 export const BOOT = {
   settingData: `${AMT_SCHEMA}AMT_BootSettingData`,
   service: `${CIM}CIM_BootService`,
   configSetting: `${CIM}CIM_BootConfigSetting`,
 };
-const TRANSFER = "http://schemas.xmlsoap.org/ws/2004/09/transfer/";
+export const TRANSFER = "http://schemas.xmlsoap.org/ws/2004/09/transfer/";
 const BOOT_CONFIG = "Intel(r) AMT: Boot Configuration 0";
 
 /** AMT_BootSettingData を読む */

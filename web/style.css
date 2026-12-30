@@ -424,15 +424,16 @@ select:focus {
   font-size: 0.8125rem;
   color: var(--mado-muted);
 }
-#login {
+:is(#login, #ip-form, #ip-form fieldset) {
   display: grid;
   gap: 0.875rem;
   margin: 0;
 }
-#login label {
+:is(#login, #ip-form) label {
   margin: 0;
 }
-#login :is(input:not([type="radio"], [type="checkbox"]), select) {
+:is(#login, #ip-form)
+  :is(input:not([type="radio"], [type="checkbox"]), select) {
   margin: 0;
   height: 2.875rem;
 }
@@ -457,6 +458,8 @@ select:focus {
 #save-field input {
   margin: 0;
   flex: none;
+}
+:is(#save-field, #ip-form .choices) input {
   /* チェックの色は主の色(藍)。土台の既定の青にしない */
   --pico-primary-background: var(--mado-primary);
   --pico-primary-border: var(--mado-primary);
@@ -817,6 +820,29 @@ dialog[open] > article {
     scale: 0.96;
     translate: 0 0.5rem;
   }
+}
+/* 変わる項目を 1 行に 1 つ並べる(amt/view.ts の changeIp) */
+#confirm-lead {
+  white-space: pre-line;
+}
+#ip-form fieldset {
+  padding: 0;
+  border: 0;
+}
+#ip-form fieldset:disabled {
+  opacity: 0.5;
+}
+#ip-form .choices {
+  display: flex;
+  gap: 1.5rem;
+}
+#ip-form .buttons {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 0.5rem;
+}
+#ip-form .note {
+  margin: 0;
 }
 #cert dl {
   display: grid;
