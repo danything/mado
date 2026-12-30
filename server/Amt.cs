@@ -38,7 +38,7 @@ internal static partial class Amt
 
     /// <summary>IP の設定の変更(AMT_EthernetPortSettings の Put。docs/amt-ip.md)か。ログに残すため</summary>
     public static bool IsIpChange(ReadOnlySpan<byte> body) =>
-        body.IndexOf("/transfer/Put<"u8) >= 0 && body.IndexOf("AMT_EthernetPortSettings"u8) >= 0;
+        body.IndexOf("/transfer/Put"u8) >= 0 && body.IndexOf("AMT_EthernetPortSettings"u8) >= 0;
 
     [GeneratedRegex(@"<(?:\w+:)?PowerState>\s*(\d+)\s*<")]
     private static partial Regex PowerStateRe();
