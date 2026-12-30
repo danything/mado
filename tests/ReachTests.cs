@@ -39,7 +39,7 @@ public class ReachTests
         // カーネルの既定("1 0")では誰も送れない。docs/ping-wol.md の表
         if (OperatingSystem.IsLinux() && File.ReadAllText("/proc/sys/net/ipv4/ping_group_range").StartsWith('1')) Assert.Inconclusive("ping_group_range が閉じている");
         if (!NetworkInterface.GetAllNetworkInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(a => a.Address.Equals(IPAddress.Parse(host)))) Assert.Inconclusive("アドレスが無い");
-        Assert.IsTrue(await Reach.Icmp(host, TestContext.CancellationToken));
+        Assert.IsTrue(await Reach.Icmp(IPAddress.Parse(host), TestContext.CancellationToken));
     }
 
     [TestMethod]

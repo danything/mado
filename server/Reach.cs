@@ -43,8 +43,18 @@ internal sealed class Reach(IReadOnlyList<Target> targets, Func<Target, Task<str
     public static async Task<string> Probe(string host, int port)
     {
         using var timeout = new CancellationTokenSource(Timeout);
-        var icmp = Icmp(host, timeout.Token);
-        var tcp = await Tcp(host, port, timeout.Token);
+        IPAddress[] ips;
+        try
+        {
+            // DNS が返事をしないと、問い合わせそのものは ct で止まらない。待つほうを切り上げる
+            ips = await Dns.GetHostAddressesAsync(host, timeout.Token).WaitAsync(timeout.Token);
+        }
+        catch (Exception e) when (e is SocketException or ArgumentException or OperationCanceledException)
+        {
+            return None;
+        }
+        var icmp = Icmp(ips[0], timeout.Token);
+        var tcp = await Tcp(ips, port, timeout.Token);
         if (tcp != None)
         {
             // ICMP の返事は要らない
@@ -55,19 +65,19 @@ internal sealed class Reach(IReadOnlyList<Target> targets, Func<Target, Task<str
         return await icmp ? Host : None;
     }
 
-    static async Task<string> Tcp(string host, int port, CancellationToken ct)
+    static async Task<string> Tcp(IPAddress[] ips, int port, CancellationToken ct)
     {
         try
         {
             using var tcp = new TcpClient();
-            await tcp.ConnectAsync(host, port, ct);
+            await tcp.ConnectAsync(ips, port, ct);
             return Open;
         }
         catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionRefused)
         {
             return Host;
         }
-        catch (Exception e) when (e is SocketException or ArgumentException or OperationCanceledException)
+        catch (Exception e) when (e is SocketException or OperationCanceledException)
         {
             return None;
         }
@@ -77,11 +87,10 @@ internal sealed class Reach(IReadOnlyList<Target> targets, Func<Target, Task<str
     /// ICMP の echo に返事があるか。.NET の Ping は Linux で権限(CAP_NET_RAW)か ping コマンドが要るので、
     /// Linux では権限の要らない datagram ソケットで送る(番号と checksum はカーネルが入れる)。使えなければ false で、TCP だけで決める
     /// </summary>
-    internal static async Task<bool> Icmp(string host, CancellationToken ct)
+    internal static async Task<bool> Icmp(IPAddress ip, CancellationToken ct)
     {
         try
         {
-            var ip = (await Dns.GetHostAddressesAsync(host, ct))[0];
             if (!OperatingSystem.IsLinux())
             {
                 using var ping = new Ping();
@@ -96,7 +105,7 @@ internal sealed class Reach(IReadOnlyList<Target> targets, Func<Target, Task<str
             var reply = new byte[64];
             return await socket.ReceiveAsync(reply, ct) > 0 && reply[0] == (v6 ? 129 : 0);
         }
-        catch (Exception e) when (e is SocketException or ArgumentException or PingException or OperationCanceledException)
+        catch (Exception e) when (e is SocketException or PingException or OperationCanceledException)
         {
             return false;
         }
