@@ -27,6 +27,8 @@ public class ReachTests
         l.Stop();
         Assert.AreEqual(Reach.Host, await Reach.Probe("127.0.0.1", port));
         Assert.AreEqual(Reach.None, await Reach.Probe("mado.invalid", port));
+        // 名前として長すぎるものも、ほかの先の結果を巻き込まない
+        Assert.AreEqual(Reach.None, await Reach.Probe(new string('x', 300), port));
     }
 
     [TestMethod]

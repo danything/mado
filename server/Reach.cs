@@ -67,7 +67,7 @@ internal sealed class Reach(IReadOnlyList<Target> targets, Func<Target, Task<str
         {
             return Host;
         }
-        catch (Exception e) when (e is SocketException or OperationCanceledException)
+        catch (Exception e) when (e is SocketException or ArgumentException or OperationCanceledException)
         {
             return None;
         }
@@ -96,7 +96,7 @@ internal sealed class Reach(IReadOnlyList<Target> targets, Func<Target, Task<str
             var reply = new byte[64];
             return await socket.ReceiveAsync(reply, ct) > 0 && reply[0] == (v6 ? 129 : 0);
         }
-        catch (Exception e) when (e is SocketException or PingException or OperationCanceledException)
+        catch (Exception e) when (e is SocketException or ArgumentException or PingException or OperationCanceledException)
         {
             return false;
         }

@@ -12,12 +12,21 @@ function page(): HTMLElement {
   return root;
 }
 
+/** mado の返事。本物の Response は本文を読むのに何拍かかるか決まらないので、すぐ返すものにする */
+const reply = (status: number, body: unknown = "") =>
+  ({
+    ok: status < 300,
+    status,
+    json: async () => body,
+    text: async () => body,
+  }) as Response;
+
 function setup() {
   const s = {
     log: [] as string[],
     states: { pc: "none", nas: "open" } as Record<string, string>,
     reachStatus: 200,
-    wake: new Response(null, { status: 204 }) as Response | Promise<Response>,
+    wake: reply(204) as Response | Promise<Response>,
     now: 0,
     visible: true,
     timer: undefined as { fn: () => void; ms: number } | undefined,
@@ -25,9 +34,7 @@ function setup() {
   const reach = new Reach({
     fetch: async (url, init) => {
       s.log.push(`${init.method ?? "GET"} ${url}`);
-      return url === "/api/reach"
-        ? new Response(JSON.stringify(s.states), { status: s.reachStatus })
-        : s.wake;
+      return url === "/api/reach" ? reply(s.reachStatus, s.states) : s.wake;
     },
     now: () => s.now,
     visible: () => s.visible,
@@ -109,7 +116,7 @@ describe("Reach", () => {
 
   test("送れなければ理由を出して、待たない", async () => {
     const { s, open } = setup();
-    s.wake = new Response("エージェント x の更新が必要です", { status: 501 });
+    s.wake = reply(501, "エージェント x の更新が必要です");
     const p = open();
     await flush();
     p.button.click();
@@ -138,9 +145,9 @@ describe("Reach", () => {
 
   test("送っている途中で次のページに移ったら、移った先に結果を出して待つ", async () => {
     const { s, open } = setup();
-    let reply = (_: Response) => {};
+    let answer = (_: Response) => {};
     s.wake = new Promise((r) => {
-      reply = r;
+      answer = r;
     });
     const first = open();
     await flush();
@@ -149,7 +156,7 @@ describe("Reach", () => {
     const second = open();
     await flush();
     expect(second.button.hidden).toBe(false);
-    reply(new Response(null, { status: 204 }));
+    answer(reply(204));
     await flush();
     expect(second.text("pc")).toBe("起動待ち");
     expect(second.note.textContent).toContain("応答を待っています");
