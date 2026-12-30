@@ -4,6 +4,7 @@
 // 保存があれば欄に入れておく。つなぐのは今までどおりボタンを押したときだけ(自動ではつながない。AMT は続けて間違えると締め出すため)。
 
 import { $, homePage, setNote } from "./page.ts";
+import { reach } from "./reach.ts";
 import { parseRemembered, remember, usernameFor } from "./remember.ts";
 import type { LoginKind } from "./saved-login.ts";
 
@@ -45,6 +46,7 @@ export async function loginForm(
     setNote(saveNote, "");
   });
 
+  reach.watch(document, signal);
   const { data, vault } = await homePage(() => {
     const password = field("password").value;
     return (

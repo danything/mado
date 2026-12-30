@@ -1,6 +1,6 @@
 // mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Windows のサービスか、Linux のコンテナ(リバースプロキシの後ろ)で動く。
 //
-//   https://<host>/             つなぐ先の一覧。画面の HTML は Slices/(RazorSlices)が書く。つなぐ先が 1 つならその先へ回す
+//   https://<host>/             つなぐ先の一覧。画面の HTML は Slices/(RazorSlices)が書く。つなぐ先が 1 つで mac も無ければその先へ回す
 //   https://<host>/rdp/<name>   RDP の先(ユーザー名とパスワードの欄と、つないだ画面)。/amt/<name> は AMT、/talos/<name> は Talos のダッシュボード
 //   https://<host>/assets/*     画面のスクリプトと CSS。web/ を tsc で書き出して exe に埋め込んである(WebAssets.cs)
 //   https://<host>/login        OIDC のログインへ
@@ -16,6 +16,8 @@
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
 //   wss://<host>/ws/talos       Talos のダッシュボード(Talos API を読んで、画面の HTML を流す)。Talos.cs・TalosApi.cs・TalosTls.cs
 //   https://<host>/api/talos/<name>/shutdown|reboot  Talos の電源の操作(Talos API の Shutdown / Reboot)
+//   https://<host>/api/reach    全部の先の生死の確認。Reach.cs
+//   https://<host>/api/wake/<name>  Wake-on-LAN。mado か、設定の wake_via のエージェントが送る。WakeOnLan.cs
 //   http://<host>/.well-known/acme-challenge/*  Let's Encrypt の確認。80 番のほかの道は https へ回す
 //   http://127.0.0.1:8788/status  この PC の中からだけ見られる状態。POST /update で更新をすぐ確かめる
 
@@ -279,7 +281,7 @@ IResult HomeOf(User u, Target? t) => Mado.Slices.Home.Create(new HomePage(u.Name
         TargetKind.Amt => "AMT・電源と SOL",
         TargetKind.Talos => "Talos・ダッシュボード",
         _ => "RDP",
-    }, x == t))],
+    }, x == t, x.Mac is not null))],
     t is null ? null : t.Kind == TargetKind.Amt ? "amt" : "rdp", t?.Name, t?.Kind == TargetKind.Agent, wsUrl, WtUrl(),
     StunOf() is { } s ? string.Join(' ', s) : null,
     // 保存を残してよい先(一覧に無くなった先の保存は画面が消す)
@@ -288,7 +290,7 @@ IResult HomeOf(User u, Target? t) => Mado.Slices.Home.Create(new HomePage(u.Name
     // 画面の道は設定だけで決める(外からに当たらなければ中から)。エージェントがつながっているかは要求のたびに見る
     t is { Kind: TargetKind.Amt } && config.RouteOf(t, _ => true) == AmtRoute.Inside));
 IResult NoTarget() => Text(404, "その接続先はありません");
-app.MapGet("/", (HttpContext ctx) => Page(ctx, u => config.Targets is [var only] ? Results.Redirect(PageOf(only)) : HomeOf(u, null)));
+app.MapGet("/", (HttpContext ctx) => Page(ctx, u => config.Targets is [{ Mac: null } only] ? Results.Redirect(PageOf(only)) : HomeOf(u, null)));
 app.MapGet("/rdp/{name}", (HttpContext ctx, string name) => Page(ctx, u => RdpOf(NameOf(name)) is { } t ? HomeOf(u, t) : NoTarget()));
 app.MapGet("/amt/{name}", (HttpContext ctx, string name) => Page(ctx, u => config.Amt(NameOf(name)) is { } t ? HomeOf(u, t) : NoTarget()));
 app.MapGet("/talos/{name}", (HttpContext ctx, string name) => Page(ctx, _ => config.Talos(NameOf(name)) is { Talos: { } talos } t
@@ -370,7 +372,7 @@ app.Map(AgentProtocol.Path, async (HttpContext ctx) =>
         KeepAliveTimeout = AgentProtocol.KeepAlive,
     });
     var features = ctx.Request.Headers[AgentProtocol.FeaturesHeader].ToString().Split(',', StringSplitOptions.TrimEntries);
-    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping, rtc: features.Contains("rtc"), amt: features.Contains("amt"));
+    await agents.RunControl(agent, ws, app.Lifetime.ApplicationStopping, rtc: features.Contains("rtc"), amt: features.Contains("amt"), wol: features.Contains("wol"));
 });
 app.Map(AgentProtocol.RelayPath + "{id}", async (HttpContext ctx, string id) =>
 {
@@ -480,6 +482,49 @@ app.MapPost("/api/talos/{name}/{action}", async (HttpContext ctx, string name, s
     finally
     {
         talosPowerGate.Release();
+    }
+});
+
+// 生死の確認と Wake-on-LAN(docs/ping-wol.md)。相手は設定の先だけで、ブラウザが渡すのは先の名前だけ。
+// エージェントの先と、中から扱う AMT の先は、エージェントがつながっているかで決める
+var reach = new Reach(config.Targets, t =>
+{
+    bool? online = t.Kind switch
+    {
+        TargetKind.Agent => agents.IsOnline(t.Name),
+        TargetKind.Amt when RouteOf(t) is var route && route != AmtRoute.Outside => route == AmtRoute.Inside,
+        _ => null,
+    };
+    return online is { } on ? Task.FromResult(on ? Reach.Open : Reach.None) : Reach.Probe(t.Host, t.Port);
+});
+app.MapGet("/api/reach", async (HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    if (SessionOf(ctx) is null) return NeedLogin();
+    return Results.Json(await reach.Read(), ApiJson.Default.DictionaryStringString);
+});
+var wakeCooldown = new Cooldown(TimeSpan.FromSeconds(5));
+app.MapPost("/api/wake/{name}", async (HttpContext ctx, string name) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    // Cookie で動く POST なので、別のサイトのページからは受けない
+    if (ctx.Request.Headers.Origin != origin) return Text(403, "origin が違います");
+    if (SessionOf(ctx) is not { } user) return NeedLogin();
+    if (config.Targets.FirstOrDefault(t => t.Name == NameOf(name)) is not { Mac: { } mac } target) return Text(404, "起動できる接続先ではありません");
+    if (!wakeCooldown.Try(target.Name)) return Text(429, "続けては送れません。5 秒ほど待ってからやり直してください");
+    var by = target.WakeVia is null ? "mado" : $"agent {target.WakeVia}";
+    try
+    {
+        // ブラウザが閉じても最後まで動かし、送ったことをログに残す(Talos の電源の操作と同じ)
+        var stopping = app.Lifetime.ApplicationStopping;
+        await (target.WakeVia is { } via ? agents.Wake(via, mac, stopping) : WakeOnLan.Send(mac, stopping));
+        log.Write($"{user.Name}: wake {target.Name} ({by}) を送った");
+        return Results.NoContent();
+    }
+    catch (IOException e)
+    {
+        log.Write($"{user.Name}: wake {target.Name} ({by}) failed: {e.Message}");
+        return Text((e as AgentUnavailable)?.Status ?? 502, e.Message);
     }
 });
 

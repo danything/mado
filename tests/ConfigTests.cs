@@ -48,6 +48,29 @@ public class ConfigTests
         Assert.Contains(message, e.Message);
     }
 
+    const string AgentTarget = """{ "name": "居間", "type": "agent", "key_sha256": "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f" }""";
+
+    [TestMethod]
+    public void 起こす先には_mac_と送るエージェントを書く()
+    {
+        var c = Load($$"""{ {{Base}}, "targets": [{ "host": "10.0.0.20", "mac": "00:00:5e:00:53:01", "wake_via": "居間" }, {{AgentTarget}}] }""");
+        Assert.AreEqual("00005E005301", c.Targets[0].Mac);
+        Assert.AreEqual("居間", c.Targets[0].WakeVia);
+        Assert.IsNull(c.Targets[1].Mac);
+    }
+
+    [TestMethod]
+    [DataRow("""{ "host": "x", "mac": "00:00:5E" }""", "MAC アドレス")]
+    [DataRow("""{ "host": "x", "wake_via": "居間" }""", "mac と一緒")]
+    [DataRow("""{ "host": "x", "mac": "00:00:5E:00:53:01", "wake_via": "居ない" }""", "エージェントの名前")]
+    [DataRow("""{ "type": "amt", "host": "x", "mac": "00:00:5E:00:53:01" }""", "電源オン")]
+    [DataRow("""{ "name": "書斎", "type": "agent", "key_sha256": "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f", "mac": "00:00:5E:00:53:01", "wake_via": "書斎" }""", "ほかの PC")]
+    public void 起こす設定の間違いは起動時に止める(string target, string message)
+    {
+        var e = Assert.Throws<ConfigException>(() => Load($$"""{ {{Base}}, "targets": [{{target}}, {{AgentTarget}}] }"""));
+        Assert.Contains(message, e.Message);
+    }
+
     [TestMethod]
     [DataRow("", 443)]
     [DataRow(", \"webtransport\": true", 443)]

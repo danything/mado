@@ -17,7 +17,8 @@ namespace Mado;
 /// 鍵は SHA-256 だけを設定に書き、比べるときも時間が中身に左右されないようにする。鍵はログに出さない
 ///
 /// WebRTC(docs/agent.md の「流れ」)は Offer。ブラウザの offer を /agent で送り、同じ /agent で answer が返るのを待つ。
-/// answer の id は、その offer を送ったエージェントからのものだけを受ける。SDP(ICE の pwd が入る)はログに出さない
+/// answer の id は、その offer を送ったエージェントからのものだけを受ける。SDP(ICE の pwd が入る)はログに出さない。
+/// Wake-on-LAN(docs/ping-wol.md)は Wake。依頼と返事は offer と同じ形で運ぶ
 /// </summary>
 internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> log, TimeSpan? relayWait = null, TimeSpan? answerWait = null)
 {
@@ -27,7 +28,7 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
     readonly TimeSpan answerTimeout = answerWait ?? AgentProtocol.AnswerWait;
     readonly ConcurrentDictionary<string, Control> controls = new();
     readonly ConcurrentDictionary<string, PendingRelay> pending = new();
-    readonly ConcurrentDictionary<string, (string Agent, TaskCompletionSource<RtcAnswer> Answer)> offers = new();
+    readonly ConcurrentDictionary<string, (string Agent, TaskCompletionSource<RtcAnswer> Answer)> asked = new();
 
     /// <summary>名乗りを確かめる。name は X-Mado-Agent、authorization は "Bearer &lt;鍵の base64&gt;"。だめなら null</summary>
     public Target? Authenticate(string? name, string? authorization)
@@ -52,9 +53,9 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
     /// /agent の 1 本。閉じるまで返らない。同じ名前で前からつながっている 1 本は閉じる。
     /// rtc はエージェントが WebRTC に答えられるとき(AgentProtocol.FeaturesHeader に rtc がある)
     /// </summary>
-    public async Task RunControl(Target agent, WebSocket ws, CancellationToken ct, bool rtc = false, bool amt = false)
+    public async Task RunControl(Target agent, WebSocket ws, CancellationToken ct, bool rtc = false, bool amt = false, bool wol = false)
     {
-        using var me = new Control(ws, rtc, amt, ct);
+        using var me = new Control(ws, rtc, amt, wol, ct);
         Control? old = null;
         controls.AddOrUpdate(agent.Name, me, (_, prev) =>
         {
@@ -65,7 +66,7 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         old?.Stop();
         try
         {
-            // エージェントから来るのは offer への answer だけ(ping は WebSocket が答える)
+            // エージェントから来るのは offer と wake への answer だけ(ping は WebSocket が答える)
             var buf = new byte[4096];
             var msg = new MemoryStream();
             while (true)
@@ -188,31 +189,55 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         if (target.Kind != TargetKind.Agent) return new(404, Error: "エージェントの先ではない");
         if (!controls.TryGetValue(target.Name, out var control)) return new(503, Error: "エージェントが mado につながっていない");
         if (!control.Rtc) return new(501, Error: "エージェントが古く、WebRTC に答えられない");
-        var id = Oidc.RandomToken(16);
-        var answer = new TaskCompletionSource<RtcAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
-        offers[id] = (target.Name, answer);
         try
         {
-            var message = JsonSerializer.Serialize(new AgentMessage(Rtc: new RtcOffer(id, sdp, [.. stun])), AgentJson.Default.AgentMessage);
-            await SendTo(target.Name, control, message, ct);
-            var a = await answer.Task.WaitAsync(answerTimeout, ct);
+            var a = await Ask(target.Name, control, id => new AgentMessage(Rtc: new RtcOffer(id, sdp, [.. stun])), ct);
             return a.Sdp is { Length: > 0 } s ? new(200, s) : new(502, Error: a.Error ?? "エージェントが answer を作れない");
         }
-        catch (TimeoutException)
+        catch (AgentUnavailable e)
         {
-            return new(504, Error: "エージェントが answer を返さない");
-        }
-        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
-        {
-            return new(503, Error: "エージェントに offer を送れない");
-        }
-        finally
-        {
-            offers.TryRemove(id, out _);
+            return new(e.Status, Error: e.Message);
         }
     }
 
-    /// <summary>/agent で来た answer を、待っている offer に渡す。ほかのエージェントに出した id や、待ち終えた id は捨てる</summary>
+    /// <summary>
+    /// 名前のエージェントに、その LAN へ Wake-on-LAN を送らせる。送れたら何も返らない。
+    /// いなければ 503、送れない古いエージェントなら 501、返事が来なければ 504、送れなかったら 502 の AgentUnavailable(文は画面に出す)
+    /// </summary>
+    public async Task Wake(string name, string mac, CancellationToken ct)
+    {
+        if (!controls.TryGetValue(name, out var control)) throw new AgentUnavailable(503, $"エージェント {name} が mado につながっていません");
+        if (!control.Wol) throw new AgentUnavailable(501, $"エージェント {name} の更新が必要です");
+        var a = await Ask(name, control, id => new AgentMessage(Wake: new WakeRequest(id, mac)), ct);
+        if (a.Error is { } error) throw new AgentUnavailable(502, $"エージェント {name}: {error}");
+    }
+
+    /// <summary>/agent で依頼を送り、同じ /agent で返る answer を待つ。message は id から依頼を作る。返事が来なければ 504、送れなければ 503 の AgentUnavailable</summary>
+    async Task<RtcAnswer> Ask(string name, Control control, Func<string, AgentMessage> message, CancellationToken ct)
+    {
+        var id = Oidc.RandomToken(16);
+        var answer = new TaskCompletionSource<RtcAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        asked[id] = (name, answer);
+        try
+        {
+            await SendTo(name, control, JsonSerializer.Serialize(message(id), AgentJson.Default.AgentMessage), ct);
+            return await answer.Task.WaitAsync(answerTimeout, ct);
+        }
+        catch (TimeoutException)
+        {
+            throw new AgentUnavailable(504, "エージェントが返事をしません");
+        }
+        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
+        {
+            throw new AgentUnavailable(503, "エージェントに依頼を送れません");
+        }
+        finally
+        {
+            asked.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>/agent で来た answer を、待っている依頼(offer か wake)に渡す。ほかのエージェントに出した id や、待ち終えた id は捨てる</summary>
     void Answered(Target agent, ReadOnlySpan<byte> json)
     {
         AgentReply? reply;
@@ -222,7 +247,7 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
             log($"agent {agent.Name}: 読めないメッセージ");
             return;
         }
-        if (reply?.Answer is { Id: { } id } a && offers.TryGetValue(id, out var o) && o.Agent == agent.Name)
+        if (reply?.Answer is { Id: { } id } a && asked.TryGetValue(id, out var o) && o.Agent == agent.Name)
             o.Answer.TrySetResult(a);
     }
 
@@ -238,7 +263,7 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
     }
 
     /// <summary>/agent の 1 本。送るのは 1 つずつ(WebSocket は同時に送れない)。rtc は WebRTC に答えられるか</summary>
-    sealed class Control(WebSocket ws, bool rtc, bool amt, CancellationToken ct) : IDisposable
+    sealed class Control(WebSocket ws, bool rtc, bool amt, bool wol, CancellationToken ct) : IDisposable
     {
         readonly CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         readonly SemaphoreSlim gate = new(1, 1);
@@ -247,6 +272,8 @@ internal sealed class AgentHub(Func<string?, Target?> agentOf, Action<string> lo
         public bool Rtc => rtc;
         /// <summary>自分の機械の ME に届くか(AgentProtocol.FeaturesHeader に amt)</summary>
         public bool Amt => amt;
+        /// <summary>Wake-on-LAN を送れるか(同じく wol)</summary>
+        public bool Wol => wol;
 
         public async Task Send(string text, CancellationToken ct)
         {
@@ -284,7 +311,7 @@ internal sealed class PendingRelay(string agent)
     }
 }
 
-/// <summary>エージェントに中継を張らせられなかった。Status は 503(いない・ME に届かない)か 504(来ない)</summary>
+/// <summary>エージェントに頼めなかった。Status は 503(いない・ME に届かない)・504(来ない)・501(古い)・502(できなかった)</summary>
 internal sealed class AgentUnavailable(int status, string message) : IOException(message)
 {
     public int Status { get; } = status;

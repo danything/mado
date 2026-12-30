@@ -20,10 +20,10 @@ cat > $D/mado.json <<'EOF'
   "oidc": { "issuer": "https://idp.invalid", "client_id": "x", "client_secret": "y" },
   "data_dir": "data",
   "targets": [
-    { "name": "pc", "host": "amt.test" },
+    { "name": "pc", "host": "amt.test", "mac": "00:00:5E:00:53:01" },
     { "name": "z440-amt", "type": "amt", "host": "amt.test" },
     { "name": "z440-inside", "type": "amt", "machine": "amt-agent", "key_sha256": "648aa5c579fb30f38af744d97d6ec840c7a91277a499a0d780f3e7314eca090b" },
-    { "name": "z440-talos", "type": "talos", "talosconfig": "/src/obj/amt-e2e/talosconfig", "node": "amt.test" },
+    { "name": "z440-talos", "type": "talos", "talosconfig": "/src/obj/amt-e2e/talosconfig", "node": "amt.test", "mac": "00:00:5E:00:53:02", "wake_via": "amt-agent" },
     { "name": "z440-talos-nokey", "type": "talos", "talosconfig": "missing", "node": "amt.test" }
   ],
   "status": { "port": 0 },

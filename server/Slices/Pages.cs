@@ -5,8 +5,8 @@ namespace Mado.Slices;
 /// <summary>枠(Layout.cshtml)。Script はこのページのモジュール(書き出した web/ の中の道。pages/rdp.js など)</summary>
 public sealed record LayoutModel(string Title, string Script);
 
-/// <summary>一覧の 1 行。Kind は種類の控えた字</summary>
-public sealed record TargetLink(string Name, string Href, string Kind, bool Current);
+/// <summary>一覧の 1 行。Kind は種類の控えた字。Wake は Wake-on-LAN で起こせるとき(設定に mac がある)</summary>
+public sealed record TargetLink(string Name, string Href, string Kind, bool Current, bool Wake = false);
 
 /// <summary>
 /// つなぐ前の画面(/ と、RDP・AMT の先の /rdp/&lt;名前&gt;・/amt/&lt;名前&gt;)。Type と Name は選んでいる先で、/ では無い。

@@ -128,6 +128,36 @@ public class AmtTests
         var big = await Post("z440-amt", cookie, Origin, new string('x', 70 * 1024));
         checks.Check((int)big.StatusCode == 413, $"大きすぎる本文は 413 ({(int)big.StatusCode})");
 
+        // 4b. 生死の確認と Wake-on-LAN(docs/ping-wol.md)。このコンテナの UDP 9 番で、mado とエージェントの送ったものを受ける
+        var states = JsonDocument.Parse(await (await http.SendAsync(Request(HttpMethod.Get, "/api/reach", cookie, null), TestContext.CancellationToken)).Content.ReadAsStringAsync(TestContext.CancellationToken)).RootElement;
+        string? State(string name) => states.GetProperty(name).GetString();
+        checks.Check(State("pc") == "host" && State("z440-amt") == "open" && State("z440-inside") == "open" && State("z440-talos") == "open", $"/api/reach: {states}");
+        checks.Check((int)(await http.SendAsync(Request(HttpMethod.Get, "/api/reach", null, null), TestContext.CancellationToken)).StatusCode == 401, "/api/reach もログインが要る");
+        using var udp = new System.Net.Sockets.UdpClient(9);
+        var addresses = new Dictionary<string, string[]>();
+        foreach (var h in new[] { "mado.test", "amt.test" })
+            addresses[h] = [.. (await System.Net.Dns.GetHostAddressesAsync(h, TestContext.CancellationToken)).Select(a => a.ToString())];
+        async Task<int> Wake(string name, string? c, string? o) => (int)(await http.SendAsync(Request(HttpMethod.Post, $"/api/wake/{name}", c, o), TestContext.CancellationToken)).StatusCode;
+        async Task Woken(string name, string mac, string from)
+        {
+            var status = await Wake(name, cookie, Origin);
+            var (hex, sender) = ("", "");
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                var got = await udp.ReceiveAsync(wait.Token);
+                (hex, sender) = (Convert.ToHexString(got.Buffer), got.RemoteEndPoint.Address.ToString());
+            }
+            catch (OperationCanceledException) { }
+            checks.Check(status == 204 && hex == "FFFFFFFFFFFF" + string.Concat(Enumerable.Repeat(mac, 16)) && addresses[from].Contains(sender), $"{name} の WoL が {from} から届いた ({status} {sender} {hex})");
+        }
+        checks.Check(await Wake("pc", cookie, "https://evil.example") == 403 && await Wake("pc", null, Origin) == 401, "WoL も Origin とログインを確かめる");
+        checks.Check(await Wake("z440-amt", cookie, Origin) == 404, "mac の無い先は起こせない (404)");
+        // wake_via の無い先は mado が、ある先はこのコンテナのエージェントが送る
+        await Woken("pc", "00005E005301", "mado.test");
+        await Woken("z440-talos", "00005E005302", "amt.test");
+        checks.Check(await Wake("pc", cookie, Origin) == 429, "続けては送れない (429)");
+
         // 5. SOL: /ws/amt にトークンの行を送り、リダイレクトを話す
         checks.Check(r.GetProperty("solBanner").GetBoolean(), "SOL の出力が届く");
         checks.Check(r.GetProperty("solEcho").GetBoolean(), "SOL のキー入力が届いて返る");
