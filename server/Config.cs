@@ -15,10 +15,11 @@ internal enum AmtRoute { None, Outside, Inside }
 /// Talos の先は Host が node、Port が Talos API(50000)で、Talos にダッシュボードの設定が入る(Talos.cs)。
 /// エージェントの先は Host と Port を持たず(つなぐのはエージェント)、KeySha256 がエージェントの鍵の SHA-256(AgentHub.cs)。
 /// AMT の Machine は AMT が載っている機械の名前で、中のエージェントの名前(docs/amt-local.md)。Host が空なら外からの道は無い。
-/// AMT の KeySha256 は中のエージェントの鍵(同じ名前の agent の先が無いとき)
+/// AMT の KeySha256 は中のエージェントの鍵(同じ名前の agent の先が無いとき)。
+/// Mac は Wake-on-LAN で起こす MAC(16 進 12 文字)で、WakeVia はそれを送るエージェントの名前。無ければ mado が送る(docs/ping-wol.md)
 /// </summary>
 internal sealed record Target(string Name, string Host, int Port, TargetKind Kind = TargetKind.Rdp, bool Tls = false, string? CertSha256 = null,
-    TalosOptions? Talos = null, string? KeySha256 = null, string? Machine = null)
+    TalosOptions? Talos = null, string? KeySha256 = null, string? Machine = null, string? Mac = null, string? WakeVia = null)
 {
     public const int AmtHttp = 16992, AmtHttps = 16993, AmtRedirect = 16994, AmtRedirectTls = 16995, TalosApi = 50000;
 
@@ -108,6 +109,9 @@ internal sealed record Config(
             new UpdateOptions(raw.Update?.Enabled ?? true, raw.Update?.CheckHours ?? 6, raw.Update?.Repo ?? "danything/mado"));
         if (config.Tls == "acme" && config.Acme.Email == "") throw new ConfigException($"{file}: acme.email が要る");
         CheckAgentNames(config.Targets, file);
+        foreach (var t in config.Targets)
+            if (t.WakeVia is { } via && (config.AgentIdentity(via) is null || (t.Kind == TargetKind.Agent && t.Name == via)))
+                throw new ConfigException($"{file}: {t.Name} の wake_via は、ほかの PC のエージェントの名前({via})。agent の先か、key_sha256 を書いた AMT の先の machine(docs/ping-wol.md)");
         return config with
         {
             WebTransportPort = ReadWebTransport(raw, config, file),
@@ -211,16 +215,17 @@ internal sealed record Config(
             var t = raw.Targets[i];
             var at = $"{file}: targets[{i}]";
             var type = t.Type ?? "rdp";
+            var mac = ReadMac(t, type, at);
             if (type == "agent")
             {
-                Add(ReadAgentTarget(t, at), at);
+                Add(ReadAgentTarget(t, at) with { Mac = mac, WakeVia = t.WakeVia }, at);
                 continue;
             }
             if (t.KeySha256 is not null && type != "amt") throw new ConfigException($"{at}.key_sha256 は type が agent か amt のときだけ");
             if (t.Machine is not null && type != "amt") throw new ConfigException($"{at}.machine は type が amt のときだけ");
             if (type == "talos")
             {
-                Add(ReadTalosTarget(t, at, dir, warnings), at);
+                Add(ReadTalosTarget(t, at, dir, warnings) with { Mac = mac, WakeVia = t.WakeVia }, at);
                 continue;
             }
             if (t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null)
@@ -249,13 +254,21 @@ internal sealed record Config(
                         throw new ConfigException($"{at}: tls・cert_sha256・talos は type が amt のときだけ");
                     var port = t.Port ?? 3389;
                     if (port is < 1 or > 65535) throw new ConfigException($"{at}.port は 1〜65535 の整数");
-                    Add(new Target(name, t.Host, port), at);
+                    Add(new Target(name, t.Host, port, Mac: mac, WakeVia: t.WakeVia), at);
                     break;
                 default:
                     throw new ConfigException($"{at}.type は rdp・amt・talos・agent のどれか");
             }
         }
         return targets;
+    }
+
+    /// <summary>Wake-on-LAN で起こす MAC(docs/ping-wol.md)。書いていなければ null。wake_via の名前は、先を全部読んでから Load が確かめる</summary>
+    static string? ReadMac(RawTarget t, string type, string at)
+    {
+        if (type == "amt" && (t.Mac ?? t.WakeVia) is not null) throw new ConfigException($"{at}: mac・wake_via は type が amt の先には書かない(AMT の「電源オン」を使う)");
+        if (t.WakeVia is not null && t.Mac is null) throw new ConfigException($"{at}.wake_via は mac と一緒に書く");
+        return t.Mac is null ? null : WakeOnLan.Normalize(t.Mac) ?? throw new ConfigException($"{at}.mac は 00:00:5E:00:53:01 の形の MAC アドレス");
     }
 
     /// <summary>
@@ -303,12 +316,12 @@ internal sealed record Config(
                 throw new ConfigException($"{file}: AMT の先 {t.Name} は host が無いので、key_sha256 か同じ名前の agent の先が要る(docs/amt-local.md)");
     }
 
-    /// <summary>type が agent の先。name と key_sha256(エージェントの鍵の SHA-256)だけ。つなぐ先はエージェントの 127.0.0.1 で決まる</summary>
+    /// <summary>type が agent の先。name と key_sha256(エージェントの鍵の SHA-256)と、起こすなら mac と wake_via。つなぐ先はエージェントの 127.0.0.1 で決まる</summary>
     static Target ReadAgentTarget(RawTarget t, string at)
     {
         if (t.Host is not null || t.Port is not null || t.Tls is not null || t.CertSha256 is not null || t.Talos is not null
             || t.Talosconfig is not null || t.Node is not null || t.Endpoints is not null || t.Talosctl is not null || t.Machine is not null)
-            throw new ConfigException($"{at}: type が agent の先には name と key_sha256 だけを書く(port はエージェントの agent.json)");
+            throw new ConfigException($"{at}: type が agent の先には name と key_sha256 だけを書く(起こすなら mac と wake_via も。port はエージェントの agent.json)");
         if (string.IsNullOrEmpty(t.Name)) throw new ConfigException($"{at}.name が要る");
         var key = t.KeySha256 is null ? null : NormalizeFingerprint(t.KeySha256);
         if (key is null) throw new ConfigException($"{at}.key_sha256 が要る(mado-agent keygen が出す SHA-256 の 16 進 64 文字)");
@@ -458,6 +471,10 @@ internal sealed record Config(
         public string? KeySha256 { get; set; }
         /// <summary>amt だけ。AMT が載っている機械の名前(中のエージェントの名前)</summary>
         public string? Machine { get; set; }
+        /// <summary>amt のほか。Wake-on-LAN で起こす MAC</summary>
+        public string? Mac { get; set; }
+        /// <summary>Wake-on-LAN を送るエージェントの名前。無ければ mado が送る</summary>
+        public string? WakeVia { get; set; }
     }
     /// <summary>v0.13 の targets[].talos</summary>
     internal sealed class RawTalos

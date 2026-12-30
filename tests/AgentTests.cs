@@ -283,6 +283,52 @@ public class AgentTests
     }
 
     [TestMethod]
+    public async Task 起動の依頼は_MAC_だけを送り_送れなければ理由を返す()
+    {
+        var hub = RtcHub(TimeSpan.FromMilliseconds(300));
+        var offline = await Assert.ThrowsAsync<AgentUnavailable>(() => hub.Wake("OD00", "00005E005301", CancellationToken.None));
+        Assert.AreEqual(503, offline.Status);
+
+        var (s, c) = await Pair();
+        var control = hub.RunControl(Od00, s, CancellationToken.None, wol: true);
+        async Task<WakeRequest> Read()
+        {
+            var buf = new byte[4096];
+            var r = await c.ReceiveAsync(buf, TestContext.CancellationToken);
+            return JsonSerializer.Deserialize(Encoding.UTF8.GetString(buf, 0, r.Count), AgentJson.Default.AgentMessage)!.Wake!;
+        }
+        var sent = hub.Wake("OD00", "00005E005301", CancellationToken.None);
+        var got = await Read();
+        Assert.AreEqual("00005E005301", got.Mac);
+        await Reply(c, new RtcAnswer(got.Id));
+        await sent.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        var failed = hub.Wake("OD00", "00005E005301", CancellationToken.None);
+        await Reply(c, new RtcAnswer((await Read()).Id, Error: "だめ"));
+        var e = await Assert.ThrowsAsync<AgentUnavailable>(() => failed);
+        Assert.AreEqual(502, e.Status);
+        Assert.Contains("だめ", e.Message);
+
+        var silent = await Assert.ThrowsAsync<AgentUnavailable>(() => hub.Wake("OD00", "00005E005301", CancellationToken.None));
+        Assert.AreEqual(504, silent.Status);
+        await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+    }
+
+    [TestMethod]
+    public async Task 古いエージェントには起動を頼まず_501()
+    {
+        var hub = RtcHub();
+        var (s, c) = await Pair();
+        // v0.24 までのエージェントは wol を知らせない
+        var control = hub.RunControl(Od00, s, CancellationToken.None, rtc: true, amt: true);
+        var e = await Assert.ThrowsAsync<AgentUnavailable>(() => hub.Wake("OD00", "00005E005301", CancellationToken.None));
+        Assert.AreEqual(501, e.Status);
+        await c.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        await control.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+    }
+
+    [TestMethod]
     public async Task offer_の候補から_PC_の中と同じリンクへ向くものを落とす()
     {
         string Cand(string addr) => $"a=candidate:1 1 udp 2122260223 {addr} 50000 typ host generation 0";

@@ -39,14 +39,16 @@ sealed class FakeRdp : IDisposable
 
     async Task Talk(TcpClient client)
     {
-        Interlocked.Increment(ref total);
-        Interlocked.Increment(ref open);
+        var counted = false;
         try
         {
             var s = client.GetStream();
             var buf = new byte[4096];
-            // TPKT の X.224 Connection Request。長さは 3・4 バイト目
+            // TPKT の X.224 Connection Request。長さは 3・4 バイト目。送ってこないもの(一覧の生死の確認)は数えない
             await s.ReadExactlyAsync(buf.AsMemory(0, 4));
+            Interlocked.Increment(ref total);
+            Interlocked.Increment(ref open);
+            counted = true;
             await s.ReadExactlyAsync(buf.AsMemory(4, (buf[2] << 8 | buf[3]) - 4));
             // Connection Confirm(PROTOCOL_HYBRID を選ぶ)
             await s.WriteAsync(new byte[] { 3, 0, 0, 19, 14, 0xd0, 0, 0, 0x12, 0x34, 0, 2, 0x1f, 8, 0, 2, 0, 0, 0 });
@@ -58,7 +60,7 @@ sealed class FakeRdp : IDisposable
         finally
         {
             client.Dispose();
-            Interlocked.Decrement(ref open);
+            if (counted) Interlocked.Decrement(ref open);
         }
     }
 

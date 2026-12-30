@@ -493,12 +493,18 @@ select:focus {
   /* Blades の nav は space-between。行は幅いっぱいに */
   justify-content: stretch;
 }
+#target-field .row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
 #target-field .target {
   position: relative;
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 2.75rem;
   margin: 0;
   padding: 0.5rem 0.875rem;
@@ -539,6 +545,38 @@ select:focus {
   flex: none;
   font-size: 0.8125rem;
   color: var(--mado-muted);
+}
+/* 応答の結果。種類の下に、点と言葉で(色だけに頼らない) */
+#target-field .kind {
+  text-align: right;
+}
+.reach {
+  display: block;
+}
+.reach::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.375rem;
+  border-radius: 50%;
+  background: var(--mado-muted);
+  opacity: 0.4;
+  vertical-align: 0.05em;
+}
+.reach[data-state="open"]::before {
+  background: var(--mado-ok);
+  opacity: 1;
+}
+#target-field [data-wake] {
+  flex: none;
+}
+#target-field [data-wake][hidden] {
+  display: none;
+}
+#wake-note {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 /* --- つないでいる間(RDP・AMT)------------------------------------------------------------------

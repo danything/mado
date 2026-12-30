@@ -27,6 +27,7 @@ internal sealed partial class MadoJson : JsonSerializerContext;
 [JsonSerializable(typeof(RelayToken))]
 [JsonSerializable(typeof(TalosHello))]
 [JsonSerializable(typeof(string[][]))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(TalosPowerResult))]
 [JsonSerializable(typeof(OidcDiscovery))]
 [JsonSerializable(typeof(OidcToken))]

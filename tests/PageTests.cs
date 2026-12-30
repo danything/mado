@@ -26,7 +26,8 @@ public class PageTests
         Assert.StartsWith("<!doctype html>", html);
         Assert.Contains("<title>mado</title>", html);
         // 日本語は &#x…; にしない。名前は URL の中では % で
-        Assert.Contains("""<a class="target ahead" href="/rdp/%E6%9B%B8%E6%96%8E%E3%81%AE%20PC"><span class="name">書斎の PC</span><span class="kind">RDP</span></a>""", html);
+        Assert.Contains("""<a class="target ahead" href="/rdp/%E6%9B%B8%E6%96%8E%E3%81%AE%20PC"><span class="name">書斎の PC</span><span class="kind">RDP<span class="reach" data-reach="書斎の PC">確認中</span></span></a>""", html);
+        Assert.DoesNotContain("data-wake", html);
         Assert.Contains("""href="/amt/z440-amt" aria-current="page">""", html);
         Assert.Contains("<p id=\"who\">e2e でログイン中</p>", html);
         // 一覧だけのページに欄は無く、スクリプトは home.js
@@ -46,6 +47,16 @@ public class PageTests
     {
         var html = await Markup.Render(Mado.Slices.Home.Create(Home("rdp") with { Targets = [Links[0]] }));
         Assert.DoesNotContain("target-field", html);
+    }
+
+    [TestMethod]
+    public async Task 起こせる先は_1_つでも一覧に出し_起動を付ける()
+    {
+        var html = await Markup.Render(Mado.Slices.Home.Create(Home("rdp") with { Targets = [Links[0] with { Wake = true }] }));
+        Assert.Contains("target-field", html);
+        // 出すのは、止まっていると分かってから(reach.ts)
+        Assert.Contains("""data-wake="書斎の PC" aria-label="書斎の PC を起動" hidden>起動</button>""", html);
+        Assert.Contains("""<p id="wake-note" class="note" role="status"></p>""", html);
     }
 
     [TestMethod]

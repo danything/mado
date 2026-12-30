@@ -11,6 +11,7 @@ namespace Mado.Agent;
 ///   - WebRTC の offer({"rtc":…}): libdatachannel で answer を作って /agent で返し、DataChannel `rdp` が開いたらその上で Relay.Run を動かす
 ///   - AMT の中継の依頼({"amt":"&lt;id&gt;"}): /agent/relay/&lt;id&gt; を張り、自分の機械の ME の WS-Man(16992)とつなぐ(docs/amt-local.md)。
 ///     LMS の 127.0.0.1:16992 に届けばそこへ、届かなければ Linux では /dev/mei* の APF で。どちらもだめなら中継を理由つきで閉じる
+///   - Wake-on-LAN の依頼({"wake":…}): 自分の LAN にマジックパケットを送る(docs/ping-wol.md)
 /// つなぐ先は 127.0.0.1 の RDP に決まっている。proxy_auth はここでは見ない(中継はトークンを mado が確かめてから回してくる。
 /// DataChannel は DTLS の指紋で offer を作ったブラウザに結びつき、offer はログインした人のものだけを mado が回してくる)。
 /// 切れたら 1 秒から倍々に、60 秒まで空けて張り直す。1 分より長くつながっていたら 1 秒に戻す
@@ -83,7 +84,7 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
     {
         using var ws = Socket();
         // できることを知らせる。rtc が無ければ mado は offer を送らない。amt はこの版が AMT の中継をできること(ME に届くかは中継のたびに見る)
-        ws.Options.SetRequestHeader(AgentProtocol.FeaturesHeader, rtc ? "rtc,amt" : "amt");
+        ws.Options.SetRequestHeader(AgentProtocol.FeaturesHeader, rtc ? "rtc,amt,wol" : "amt,wol");
         // 死んだ接続に気づけるよう、pong を待つ
         ws.Options.KeepAliveTimeout = AgentProtocol.KeepAlive;
         await ws.ConnectAsync(Url(AgentProtocol.Path), stop);
@@ -121,6 +122,8 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
                 _ = Task.Run(() => Answer(offer, Reply, stop), stop);
             else if (m?.Amt is { Length: > 0 } amtId)
                 _ = Task.Run(() => AmtRelay(amtId, stop), stop);
+            else if (m?.Wake is { Id.Length: > 0 } wake)
+                _ = Task.Run(() => Wake(wake, Reply, stop), stop);
         }
     }
 
@@ -147,6 +150,23 @@ internal sealed class AgentService(AgentConfig config, byte[] key, string versio
         {
             log("relay close");
         }
+    }
+
+    /// <summary>自分の LAN にマジックパケットを送り、送れたかを返す</summary>
+    async Task Wake(WakeRequest wake, Func<RtcAnswer, Task> reply, CancellationToken stop)
+    {
+        string? error = null;
+        try
+        {
+            await WakeOnLan.Send(WakeOnLan.Normalize(wake.Mac) ?? throw new IOException("MAC アドレスの形が違います"), stop);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            error = e.Message;
+        }
+        log($"wake: {error ?? "送った"}");
+        try { await reply(new RtcAnswer(wake.Id, Error: error)); }
+        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException or OperationCanceledException) { }
     }
 
     /// <summary>1 本の AMT の中継。宛先は自分の機械の ME の 16992 に決まっていて、mado からは選べない</summary>

@@ -22,15 +22,23 @@
         <p id="who">@Model.User でログイン中</p>
       </div>
     </header>
-    @* つなぐ先の一覧。RDP の PC・Intel AMT・Talos のダッシュボードが並ぶ。1 つだけなら出さない(/ はその先へ回す) *@
-    @if (Model.Targets.Length > 1)
+    @* つなぐ先の一覧。RDP の PC・Intel AMT・Talos のダッシュボードが並ぶ。1 つだけなら出さない(/ はその先へ回す)。
+       応答の結果と「起動」(Wake-on-LAN)はスクリプトが入れる(reach.ts)。起こせる先は 1 つだけでも出す *@
+    @if (Model.Targets.Length > 1 || Model.Targets.Any(t => t.Wake))
     {
       <nav id="target-field" hx-boost:inherited="swap:innerMorph" aria-label="つなぐ先">
         @foreach (var t in Model.Targets)
         {
-          <a class="target ahead" href="@t.Href" aria-current="@(t.Current ? "page" : null)"><span class="name">@t.Name</span><span class="kind">@t.Kind</span></a>
+          <div class="row">
+            <a class="target ahead" href="@t.Href" aria-current="@(t.Current ? "page" : null)"><span class="name">@t.Name</span><span class="kind">@t.Kind<span class="reach" data-reach="@t.Name">確認中</span></span></a>
+            @if (t.Wake)
+            {
+              <button type="button" class="secondary small" data-wake="@t.Name" aria-label="@t.Name を起動" hidden>起動</button>
+            }
+          </div>
         }
       </nav>
+      <p id="wake-note" class="note" role="status"></p>
     }
     @if (Model.Type is not null)
     {
