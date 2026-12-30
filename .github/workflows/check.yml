@@ -26,6 +26,8 @@ jobs:
           restore-keys: check-${{ runner.os }}-
       # lint と整形(bun lint と bun fmt --check。直さず、差分があれば落とす)
       - run: dotnet msbuild server/Mado.csproj -t:Lint -nologo
+      # 生死の確認の ICMP(tests/ReachTests.cs)を Linux でも試せるよう、コンテナの既定と同じに開ける(docs/ping-wol.md)
+      - run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
       # MSTest.Sdk のテストプロジェクトはそれ自体が実行ファイル(Microsoft.Testing.Platform)。server のビルドで画面も bun で型を確かめて束ねる(型が合わなければ落ちる)
       - run: dotnet run --project tests/Mado.Tests.csproj
       # 画面の試験(web/**/*.test.ts)。試験も入れて bun で書き出し、Chromium で動かす

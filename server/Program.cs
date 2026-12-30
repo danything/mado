@@ -500,7 +500,8 @@ var reach = new Reach(config.Targets, t =>
 app.MapGet("/api/reach", async (HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
-    return SessionOf(ctx) is null ? NeedLogin() : Results.Json(await reach.Read(), ApiJson.Default.DictionaryStringString);
+    if (SessionOf(ctx) is null) return NeedLogin();
+    return Results.Json(await reach.Read(), ApiJson.Default.DictionaryStringString);
 });
 var wakeCooldown = new Cooldown(TimeSpan.FromSeconds(5));
 app.MapPost("/api/wake/{name}", async (HttpContext ctx, string name) =>
