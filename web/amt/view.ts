@@ -332,6 +332,8 @@ export class AmtView {
       }
       const notes = [
         want.dhcp &&
+          "OS が固定 IP なら、AMT も固定にしてください。AMT だけ DHCP にすると、IP アドレスを取れず LAN から届かなくなることがあります。",
+        want.dhcp &&
           "OS も DHCP なら、変えたあと OS でも IP アドレスを取り直してください。取り直さないと、AMT が別の IP アドレスを取ることがあります。",
         !inside &&
           "IP アドレスが変わると、今の接続は切れます。mado.json の host も新しい IP アドレスに直して、mado を再起動してください。",

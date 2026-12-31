@@ -14,6 +14,7 @@ LAN から届かない AMT は、中からの道で開く。`host` を書いた�
 
 - LAN からの道で IP アドレスを変えると、その接続(SOL も)は切れる。新しい IP アドレスでつなぎ直すには、`mado.json` の `host` も直して mado を再起動する。確認の窓にもそう出す
 - OS の IP アドレスとは別の設定で、OS の側は変わらない
+- OS が固定 IP の機械では、AMT も固定にする。AMT だけ DHCP にする組み合わせは Intel が対応していない([Intel のコミュニティの回答](https://community.intel.com/t5/Intel-Business-Client-Software/AMT-configured-for-DHCP-and-Host-OS-configured-for-Static-IP/m-p/828594))。HP Z440(AMT 9.1)では IP アドレスを取れなかった。確認の窓にも出す
 - OS も DHCP の機械で AMT を DHCP にしたら、OS の側でも IP アドレスを取り直す。取り直さないと AMT が別の IP アドレスを取ることがある(Intel の文書)。確認の窓にも出す
 - AMT 12.0.55 より前は、固定 IP と 802.1X を一緒に使えない(Intel の文書)
 
@@ -70,7 +71,7 @@ Put の返事が来ない(mado の 502 か、mado に届かない)ときは、�
 - 単体(`web/amt/amt.test.ts`): 値の確かめ、Put の中身(ほかの欄が残る・送らない欄)、結果の見分け
 - e2e(`tests/e2e/AmtTests.cs`): 偽の AMT に、外からと中からの両方で変えて読み直す。画面で確認の窓と結果を見る
 
-実機の AMT では試していない。
+実機は HP Z440(AMT 9.1)で、中からの道で DHCP から固定に変え、LAN から届くことを確かめた。
 
 ## 足せるもの
 
