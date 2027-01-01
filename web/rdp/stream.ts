@@ -1,4 +1,4 @@
-// mado の中継(/ws の WebSocket か /wt の WebTransport)か、エージェントへの WebRTC の DataChannel を RDP のバイト列として読み書きする。
+// mado の中継(/ws の WebSocket)か、エージェントへの WebRTC の DataChannel を RDP のバイト列として読み書きする。
 // どれもメッセージやかたまりの切れ目は RDP の PDU の切れ目と関係ない。届いたものを溜めておき、要る分だけ切り出す。
 
 import { concat } from "./bytes.ts";
@@ -18,7 +18,7 @@ export interface Transport extends ByteStream {
   close(): void;
 }
 
-/** 届いたかたまりを溜めて、要る分だけ切り出す。WebSocket・WebTransport・DataChannel で共通 */
+/** 届いたかたまりを溜めて、要る分だけ切り出す。WebSocket と DataChannel で共通 */
 abstract class ChunkStream implements Transport {
   private chunks: Uint8Array[] = [];
   private have = 0;
@@ -140,91 +140,6 @@ export class WsStream extends ChunkStream {
   close(): void {
     this.end(new StreamClosed("closed"));
     this.ws.close();
-  }
-}
-
-/**
- * WebTransport の双方向 stream 1 本。mado の /wt はその上で /ws と同じ RDCleanPath の中継をする。
- * UDP(QUIC)なので、TCP の WebSocket より損失に強い。輻輳制御はサーバーが BBR を使う
- */
-export class WtStream extends ChunkStream {
-  private writer: WritableStreamDefaultWriter<Uint8Array>;
-
-  private constructor(
-    private wt: WebTransport,
-    s: WebTransportBidirectionalStream,
-  ) {
-    super();
-    this.writer = s.writable.getWriter();
-    this.pump(s.readable.getReader());
-    wt.closed.then(
-      (i) =>
-        this.end(
-          new StreamClosed(
-            `connection closed${i.reason ? `: ${i.reason}` : ""} (${i.closeCode ?? 0})`,
-          ),
-        ),
-      () => this.end(new StreamClosed("WebTransport error")),
-    );
-  }
-
-  private async pump(r: ReadableStreamDefaultReader<Uint8Array>) {
-    try {
-      for (;;) {
-        const { value, done } = await r.read();
-        if (done) break;
-        this.push(value);
-      }
-      this.end(new StreamClosed("connection closed"));
-    } catch {
-      this.end(new StreamClosed("WebTransport stream error"));
-    }
-  }
-
-  /** ready まで timeoutMs だけ待つ。間に合わなければ閉じて失敗にする */
-  static async open(url: string, timeoutMs: number): Promise<WtStream> {
-    const wt = new WebTransport(url);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        wt.ready,
-        new Promise((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`WebTransport: ${timeoutMs} ms で開かない`)),
-            timeoutMs,
-          );
-        }),
-      ]);
-      const s = await wt.createBidirectionalStream();
-      return new WtStream(wt, s);
-    } catch (e) {
-      // 後から開いても使わない。閉じたときの拒否は握りつぶす
-      wt.ready.then(
-        () => wt.close(),
-        () => {},
-      );
-      wt.closed.catch(() => {});
-      throw e;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  write(b: Uint8Array): void {
-    if (this.closed) return;
-    // 書く順は writer が保つ。待たずに積む
-    this.writer
-      .write(b)
-      .catch(() => this.end(new StreamClosed("write failed")));
-  }
-
-  close(): void {
-    this.end(new StreamClosed("closed"));
-    try {
-      this.wt.close();
-    } catch {
-      // もう閉じている
-    }
   }
 }
 

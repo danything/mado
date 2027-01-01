@@ -124,16 +124,14 @@ AMT はリダイレクト(SOL・IDE-R)を `AMT_RedirectionService` で切り替�
 - IDE-R のメッセージと SCSI の応答は UI Toolkit の `AMTIDER.ts`・`IDERDataProcessor.ts`・`Constants.ts`(Apache-2.0、Copyright (c) Intel Corporation 2023)を元に書き直した(`web/amt/ider.ts`。出典とライセンスはファイルの頭)。CD-ROM だけで、フロッピーは無い。書き込みは断る
 - 起動の設定は WS-Man で: `AMT_BootSettingData` を読んで `UseIDER=true`・`IDERBootDevice=1`(CD)・`UseSOL=true` にして書き戻し(読み取り専用の欄は除く)、`CIM_BootService.SetBootConfigRole`(Role 1)、`CIM_BootConfigSetting.ChangeBootOrder`(順を空に)、電源オン(切れていれば)かリセット(入っていれば)。手順は MeshCentral と同じで、どれも AMT 9 にある操作。設定は次の 1 回の起動だけに効く
 - IDE-R のセッションは先に開き、AMT が「次の起動で IDE-R を有効にする」と答えてから電源を操作する
-- mado の中継は時間で切らない(WebSocket の生存確認は 30 秒ごと)。IDE-R の間も接続として数え、自動更新しない
+- mado の中継は時間で切らない(WebSocket の生存確認は 30 秒ごと)
 
 ### SOL(リダイレクト)
 
 - `/ws/amt` の WebSocket。最初に `/api/token` の使い捨てのトークン(60 秒、1 度だけ)を 1 行(`\n` まで)で送る。トークンの中の先が AMT のときだけ、その AMT の 16994(TLS なら 16995)に TCP でつなぎ、あとはバイト列をそのまま流す
-- RDP の中継(`/ws`、`/wt`)は RDP の先だけ、AMT の中継は AMT の先だけにつなぐ。トークンを別の種類の中継に出してもつながらない
+- RDP の中継(`/ws`)は RDP の先だけ、AMT の中継は AMT の先だけにつなぐ。トークンを別の種類の中継に出してもつながらない
 - リダイレクトのプロトコル(StartRedirectionSession、Digest の AuthenticateSession、SOL の開始、0x28 / 0x2A のデータ、2 秒ごとの生存確認)はブラウザが話す(`web/amt/redirect.ts`)。
   形は Intel の [Device Management Toolkit の UI Toolkit](https://github.com/device-management-toolkit/ui-toolkit)(`src/core/AMTRedirector.ts`、Apache-2.0)と MeshCentral に合わせて自分で書いた。コードは写していない。端末の文字の処理は xterm.js に任せる。UI Toolkit の `TerminalDataProcessor` がしている CP437 の変換だけは `web/amt/serial-text.ts` でする(3〜4 バイトの UTF-8 は UTF-8 のまま)
-- SOL は WebSocket だけを使う。文字の端末は量が小さく、WebTransport の利点(損失に強い)が効かないため
-- SOL でつないでいる間は接続として数え、その間は自動更新しない
 
 ### 端末(xterm.js)を選んだ理由
 

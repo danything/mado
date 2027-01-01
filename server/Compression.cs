@@ -2,7 +2,7 @@ namespace Mado;
 
 /// <summary>
 /// 画面(HTML)と JSON を圧縮して返す。家の中と VPN からは Cloudflare を通らないので、ここでする。
-/// /assets/ はビルドで縮めてあるもの(WebAssets.cs)、中継(/ws・/wt)は HTTP の応答ではないので、どちらも触らない
+/// /assets/ はビルドで縮めてあるもの(WebAssets.cs)、中継(/ws)は HTTP の応答ではないので、どちらも触らない
 /// </summary>
 internal static class Compression
 {

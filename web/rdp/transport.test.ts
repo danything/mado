@@ -1,121 +1,13 @@
-// 中継への道の選び方(WebTransport を先に試し、だめなら WebSocket にする)と、証明書を確かめてから CredSSP に進むこと。
+// 中継への道の選び方(エージェントの先は WebRTC を先に試し、だめなら WebSocket にする)と、証明書を確かめてから CredSSP に進むこと。
 
 import { describe, expect, test } from "../testing.ts";
 import { fromHex } from "./bytes.ts";
-import {
-  connect,
-  openTransport,
-  type TransportOpeners,
-  WT_TIMEOUT_MS,
-} from "./connect.ts";
+import { connect, openTransport, type TransportOpeners } from "./connect.ts";
 import * as der from "./der.ts";
 import type { Transport } from "./stream.ts";
 
 const fake = (name: string): Transport =>
   ({ name, close() {}, write() {} }) as unknown as Transport;
-
-function openers(wt?: () => Promise<Transport>) {
-  const calls: string[] = [];
-  const o: TransportOpeners = {
-    wt: wt
-      ? (url, ms) => {
-          calls.push(`wt ${url} ${ms}`);
-          return wt();
-        }
-      : undefined,
-    ws: async (url) => {
-      calls.push(`ws ${url}`);
-      return fake("ws");
-    },
-  };
-  return { o, calls };
-}
-
-describe("openTransport", () => {
-  test("WebTransport が開けばそれを使う", async () => {
-    const { o, calls } = openers(async () => fake("wt"));
-    const r = await openTransport(
-      { url: "wss://h/ws", wt: "https://h/wt", token: "t.k" },
-      o,
-    );
-    expect(r.kind).toBe("WebTransport");
-    expect(calls).toEqual([`wt https://h/wt?token=t.k ${WT_TIMEOUT_MS}`]);
-  });
-
-  test("WebTransport が開けなければ黙って WebSocket にする", async () => {
-    const { o, calls } = openers(() => Promise.reject(new Error("timeout")));
-    const logs: string[] = [];
-    const r = await openTransport(
-      {
-        url: "wss://h/ws",
-        wt: "https://h/wt",
-        token: "t.k",
-        onLog: (l) => logs.push(l),
-      },
-      o,
-    );
-    expect(r.kind).toBe("WebSocket");
-    expect(calls).toEqual([
-      `wt https://h/wt?token=t.k ${WT_TIMEOUT_MS}`,
-      "ws wss://h/ws",
-    ]);
-    expect(logs[0]).toContain("timeout");
-  });
-
-  test("サーバーが /wt を知らせなければ WebSocket だけ", async () => {
-    const { o, calls } = openers(async () => fake("wt"));
-    const r = await openTransport({ url: "wss://h/ws", token: "t.k" }, o);
-    expect(r.kind).toBe("WebSocket");
-    expect(calls).toEqual(["ws wss://h/ws"]);
-  });
-
-  test("ブラウザに WebTransport が無ければ WebSocket だけ", async () => {
-    const { o, calls } = openers();
-    const r = await openTransport(
-      { url: "wss://h/ws", wt: "https://h/wt", token: "t.k" },
-      o,
-    );
-    expect(r.kind).toBe("WebSocket");
-    expect(calls).toEqual(["ws wss://h/ws"]);
-  });
-
-  test("WebSocket に移るときはトークンを取り直す", async () => {
-    const { o } = openers(() => Promise.reject(new Error("timeout")));
-    const r = await openTransport(
-      {
-        url: "wss://h/ws",
-        wt: "https://h/wt",
-        token: "old",
-        newToken: async () => "new",
-      },
-      o,
-    );
-    expect(r.kind).toBe("WebSocket");
-    expect(r.token).toBe("new");
-    // WebTransport で開けたら、CONNECT と同じトークンを使う
-    const ok = openers(async () => fake("wt"));
-    const w = await openTransport(
-      {
-        url: "wss://h/ws",
-        wt: "https://h/wt",
-        token: "old",
-        newToken: async () => "new",
-      },
-      ok.o,
-    );
-    expect(w.token).toBe("old");
-  });
-
-  test("WebSocket も開けなければ失敗する", async () => {
-    const o: TransportOpeners = {
-      wt: () => Promise.reject(new Error("no udp")),
-      ws: () => Promise.reject(new Error("cannot open")),
-    };
-    await expect(
-      openTransport({ url: "wss://h/ws", wt: "https://h/wt", token: "t.k" }, o),
-    ).rejects.toThrow("cannot open");
-  });
-});
 
 /** RDCleanPath の成功の応答を 1 つ返し、書かれたものを覚える道 */
 function relay(cert: Uint8Array) {
@@ -199,75 +91,72 @@ describe("connect と RDP サーバーの証明書", () => {
   });
 });
 
-describe("openTransport(エージェントの先の WebRTC)", () => {
+describe("openTransport", () => {
   const rtc = { url: "/api/rtc/OD00", stun: ["stun:stun.example:3478"] };
 
-  test("WebRTC が開けばそれを使い、トークンはそのまま", async () => {
-    const calls: string[] = [];
-    const o: TransportOpeners = {
-      rtc: async (r) => {
-        calls.push(`rtc ${r.url} ${r.stun.join(",")}`);
-        return fake("rtc");
-      },
-      wt: async () => fake("wt"),
-      ws: async () => fake("ws"),
-    };
-    const r = await openTransport(
-      {
-        url: "wss://h/ws",
-        wt: "https://h/wt",
-        rtc,
-        token: "t.k",
-        newToken: async () => "new",
-      },
-      o,
-    );
-    expect(r.kind).toBe("WebRTC");
-    expect(r.token).toBe("t.k");
-    expect(calls).toEqual(["rtc /api/rtc/OD00 stun:stun.example:3478"]);
-  });
-
-  test("WebRTC が開かなければ mado の中継(WebTransport、だめなら WebSocket)に移る", async () => {
+  /** rtc の結果を渡して開き、呼んだ順と、選んだ道と、ログを返す */
+  async function open(
+    o: { rtc?: typeof rtc },
+    openRtc?: () => Promise<Transport>,
+    openWs: () => Promise<Transport> = async () => fake("ws"),
+  ) {
     const calls: string[] = [];
     const logs: string[] = [];
-    const o: TransportOpeners = {
-      rtc: () => Promise.reject(new Error("DataChannel が 5000 ms で開かない")),
-      wt: async (url) => {
-        calls.push(`wt ${url}`);
-        throw new Error("no udp");
-      },
-      ws: async (url) => {
+    const openers: TransportOpeners = {
+      rtc:
+        openRtc &&
+        ((r) => {
+          calls.push(`rtc ${r.url} ${r.stun.join(",")}`);
+          return openRtc();
+        }),
+      ws: (url) => {
         calls.push(`ws ${url}`);
-        return fake("ws");
+        return openWs();
       },
     };
-    const r = await openTransport(
-      {
-        url: "wss://h/ws",
-        wt: "https://h/wt",
-        rtc,
-        token: "t.k",
-        onLog: (l) => logs.push(l),
-      },
-      o,
+    const { kind } = await openTransport(
+      { url: "wss://h/ws", onLog: (l) => logs.push(l), ...o },
+      openers,
+    );
+    return { kind, calls, logs };
+  }
+  const RTC = "rtc /api/rtc/OD00 stun:stun.example:3478";
+  const WS = "ws wss://h/ws";
+
+  test("WebRTC が開けばそれを使う", async () => {
+    const r = await open({ rtc }, async () => fake("rtc"));
+    expect(r.kind).toBe("WebRTC");
+    expect(r.calls).toEqual([RTC]);
+  });
+
+  test("WebRTC が開かなければ mado の中継に移る", async () => {
+    const r = await open({ rtc }, () =>
+      Promise.reject(new Error("DataChannel が 5000 ms で開かない")),
     );
     expect(r.kind).toBe("WebSocket");
-    // WebRTC はトークンを使わないので、WebTransport にも同じトークンを付ける
-    expect(calls).toEqual(["wt https://h/wt?token=t.k", "ws wss://h/ws"]);
-    expect(logs[0]).toContain("開かない");
+    expect(r.calls).toEqual([RTC, WS]);
+    expect(r.logs[0]).toContain("開かない");
   });
 
   test("エージェントの先でなければ WebRTC は試さない", async () => {
-    const calls: string[] = [];
-    const o: TransportOpeners = {
-      rtc: async () => {
-        calls.push("rtc");
-        return fake("rtc");
-      },
-      ws: async () => fake("ws"),
-    };
-    const r = await openTransport({ url: "wss://h/ws", token: "t.k" }, o);
+    const r = await open({}, async () => fake("rtc"));
     expect(r.kind).toBe("WebSocket");
-    expect(calls).toEqual([]);
+    expect(r.calls).toEqual([WS]);
+  });
+
+  test("ブラウザに WebRTC が無ければ WebSocket だけ", async () => {
+    const r = await open({ rtc });
+    expect(r.kind).toBe("WebSocket");
+    expect(r.calls).toEqual([WS]);
+  });
+
+  test("WebSocket も開けなければ失敗する", async () => {
+    await expect(
+      open(
+        { rtc },
+        () => Promise.reject(new Error("no p2p")),
+        () => Promise.reject(new Error("cannot open")),
+      ),
+    ).rejects.toThrow("cannot open");
   });
 });

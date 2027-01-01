@@ -1,14 +1,14 @@
 #!/bin/sh
-# エージェント(agent/)を Linux のコンテナで動かす。mado の中継と WebRTC の試験用(tests/e2e/WebTransportTests.cs の Agent と AgentRtc)。
+# エージェント(agent/)を Linux のコンテナで動かす。mado の中継と WebRTC の試験用(tests/e2e/RelayTests.cs の Agent と AgentRtc)。
 # run.sh の mado(mado.test)に名前 xrdp-agent で張る。鍵は run.sh と同じ 0x02 が 32 バイト(平文のファイル)。
 # エージェントがつなぐのは 127.0.0.1 だけなので、socat で 127.0.0.1:3389 を xrdp:3389 へ流す。
-# mado の証明書は run.sh の CA(tools/wt-e2e/.ca.crt)を OS に信頼させる。run.sh が待ち受けてから動かす。
+# mado の証明書は run.sh の CA(tools/relay-e2e/.ca.crt)を OS に信頼させる。run.sh が待ち受けてから動かす。
 # WebRTC の libdatachannel は、リリースに Linux のものが無いのでソースから作る。版と sha256 は agent/libdatachannel.targets のもの。
 # 作ったものは obj/vendor/libdatachannel/<版>/linux-x64/ に置き、2 回目からは作らない(初回は数分かかる)。
-#   wslc run -d --rm --name mado-agent --network wtnet -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/agent.sh
+#   wslc run -d --rm --name mado-agent --network madonet -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/relay-e2e/agent.sh
 set -e
 apt-get update -qq >/dev/null && apt-get install -y -qq socat >/dev/null
-cp /src/tools/wt-e2e/.ca.crt /usr/local/share/ca-certificates/mado-e2e.crt
+cp /src/tools/relay-e2e/.ca.crt /usr/local/share/ca-certificates/mado-e2e.crt
 update-ca-certificates >/dev/null
 socat TCP-LISTEN:3389,bind=127.0.0.1,fork,reuseaddr TCP:xrdp:3389 &
 

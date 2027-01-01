@@ -16,7 +16,6 @@ RUN dotnet publish agent/MadoAgent.csproj -c Release -r linux-x64 -o /out-agent 
 
 # 実行段は runtime-deps の chiseled(glibc・libstdc++・OpenSSL・CA 証明書。利用者は app、uid 1654)。
 # OpenSSL は OIDC と ACME の TLS と、Talos API の mTLS(libssl を直接呼ぶ)に使う。
-# WebTransport の libmsquic は入れない(UDP はリバースプロキシを通らないので、コンテナでは使わない。mado.json の webtransport は false)。
 # 版は /var/lib/dpkg/status にあり、Trivy などが読める
 FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled
 COPY --from=build /out/mado /app/mado

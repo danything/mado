@@ -13,15 +13,12 @@ namespace Mado;
 [JsonSerializable(typeof(Config.Raw))]
 internal sealed partial class MadoJson : JsonSerializerContext;
 
-/// <summary>API の返事、署名付きの値、OIDC と GitHub の API。名前は変換しない。camelCase か snake_case かは型の側で書く。ACME は JsonNode で読み書きする</summary>
+/// <summary>API の返事、署名付きの値、OIDC の API。名前は変換しない。camelCase か snake_case かは型の側で書く。ACME は JsonNode で読み書きする</summary>
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(SessionInfo))]
 [JsonSerializable(typeof(TokenInfo))]
 [JsonSerializable(typeof(RtcSdp))]
 [JsonSerializable(typeof(LoginRequired))]
-[JsonSerializable(typeof(Status))]
-[JsonSerializable(typeof(Release))]
-[JsonSerializable(typeof(UpdateResult))]
 [JsonSerializable(typeof(User))]
 [JsonSerializable(typeof(Pending))]
 [JsonSerializable(typeof(RelayToken))]
@@ -47,8 +44,6 @@ internal sealed record SessionInfo(
     // つなぐ先の名前と種類(rdp / amt / talos)
     [property: JsonPropertyName("targets")] TargetInfo[] Targets,
     [property: JsonPropertyName("ws")] string Ws,
-    // WebTransport の URL。待ち受けていないときは無い
-    [property: JsonPropertyName("wt")] string? Wt = null,
     // エージェントの先の WebRTC に使う STUN(設定の stun)。エージェントの先が無いときは無い
     [property: JsonPropertyName("stun")] string[]? Stun = null);
 
@@ -57,7 +52,7 @@ internal sealed record TargetInfo(
     [property: JsonPropertyName("type")] string Type,
     // talos の先だけにある
     [property: JsonPropertyName("talos")] TalosInfo? Talos = null,
-    // エージェントの先だけ true。type は rdp のまま(中継は同じ /ws・/wt)で、先に WebRTC を試す(POST /api/rtc/<先>)
+    // エージェントの先だけ true。type は rdp のまま(中継は同じ /ws)で、先に WebRTC を試す(POST /api/rtc/<先>)
     [property: JsonPropertyName("agent")] bool? Agent = null);
 
 /// <summary>POST /api/rtc/&lt;先&gt; の本文(ブラウザの offer)と応答(エージェントの answer)。どちらも候補を全部入れた SDP</summary>
@@ -69,15 +64,3 @@ internal sealed record TalosInfo([property: JsonPropertyName("notAfter")] string
 internal sealed record TokenInfo([property: JsonPropertyName("token")] string Token);
 
 internal sealed record LoginRequired([property: JsonPropertyName("login")] string Login);
-
-internal sealed record Status(
-    [property: JsonPropertyName("version")] string Version,
-    [property: JsonPropertyName("origin")] string Origin,
-    [property: JsonPropertyName("startedAt")] string StartedAt,
-    [property: JsonPropertyName("sessions")] int Sessions,
-    [property: JsonPropertyName("certDaysLeft")] int? CertDaysLeft,
-    [property: JsonPropertyName("update")] UpdateState Update);
-
-internal sealed record UpdateResult(
-    [property: JsonPropertyName("started")] bool Started,
-    [property: JsonPropertyName("state")] UpdateState State);

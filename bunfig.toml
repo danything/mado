@@ -1,3 +1,0 @@
-# bun fmt (web/web.targets の Lint と Format)。WiX の定義は書かない
-[fmt]
-ignorePatterns = ["installer/"]

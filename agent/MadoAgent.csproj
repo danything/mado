@@ -14,16 +14,16 @@
     <StripSymbols>true</StripSymbols>
     <OptimizationPreference>Size</OptimizationPreference>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
-    <!-- DPAPI を直接呼ぶ(server/Dpapi.cs) -->
+    <!-- DPAPI を直接呼ぶ(Dpapi.cs) -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Windows のサービスとして動く(AddWindowsService)。mado と同じ Microsoft 自身のパッケージ -->
+    <!-- Windows のサービスとして動く(AddWindowsService)。Microsoft 自身のパッケージ -->
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- 中継(RDCleanPath を受けて RDP に TCP と TLS でつなぐところ)・Wake-on-LAN・mado との決まりは server のものをそのまま使う -->
-    <Compile Include="../server/Relay.cs;../server/RdCleanPath.cs;../server/Der.cs;../server/Dpapi.cs;../server/FileLog.cs;../server/AgentProtocol.cs;../server/WakeOnLan.cs" LinkBase="shared" />
+    <Compile Include="../server/Relay.cs;../server/RdCleanPath.cs;../server/Der.cs;../server/FileLog.cs;../server/AgentProtocol.cs;../server/WakeOnLan.cs" LinkBase="shared" />
   </ItemGroup>
   <!-- WebRTC の libdatachannel(datachannel.dll)を取って exe の隣に置く -->
   <Import Project="libdatachannel.targets" />

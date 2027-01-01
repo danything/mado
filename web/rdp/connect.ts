@@ -11,26 +11,19 @@ import { identity } from "./ntlm.ts";
 import * as pdu from "./pdu.ts";
 import * as cleanpath from "./rdcleanpath.ts";
 import { openRtc, type RtcOptions } from "./rtc.ts";
-import { type Transport, WsStream, WtStream } from "./stream.ts";
+import { type Transport, WsStream } from "./stream.ts";
 import * as x224 from "./x224.ts";
 
 export type ConnectOptions = {
   /** mado の /ws */
   url: string;
-  /** mado の /wt(WebTransport)。あれば先に試し、だめなら黙って /ws を使う */
-  wt?: string;
   /**
    * エージェントの先だけ。WebRTC の DataChannel で直接つなぐのを一番先に試す(web/rdp/rtc.ts)。
-   * 開かなければ /wt・/ws(mado の中継)に移る
+   * 開かなければ /ws(mado の中継)に移る
    */
   rtc?: RtcOptions;
   /** /api/token でもらった使い捨てのトークン */
   token: string;
-  /**
-   * トークンを取り直す。WebTransport が開けずに WebSocket に移るときに使う。
-   * サーバーが CONNECT でトークンを使ったあとで、ブラウザの待ち時間が切れることがある
-   */
-  newToken?: () => Promise<string>;
   /** つなぐ先。実際の行き先はトークンで決まるので、サーバーはこれを見ない */
   destination: string;
   username: string;
@@ -98,42 +91,27 @@ export type Session = {
   channelBulk?: Bulk;
 };
 
-export type TransportKind = "WebRTC" | "WebTransport" | "WebSocket";
-
-/** WebTransport の ready を待つ時間。UDP が通らない回線では来ないので、短く切って WebSocket に移る */
-export const WT_TIMEOUT_MS = 1500;
+export type TransportKind = "WebRTC" | "WebSocket";
 
 export type TransportOpeners = {
   rtc?: (o: RtcOptions) => Promise<Transport>;
-  wt?: (url: string, timeoutMs: number) => Promise<Transport>;
   ws: (url: string) => Promise<Transport>;
 };
 
 const defaultOpeners = (): TransportOpeners => ({
   rtc: typeof RTCPeerConnection === "undefined" ? undefined : (o) => openRtc(o),
-  wt:
-    typeof WebTransport === "undefined"
-      ? undefined
-      : (url, ms) => WtStream.open(url, ms),
   ws: (url) => WsStream.open(url),
 });
 
 /**
- * 中継への道を開く。エージェントの先なら WebRTC の DataChannel を一番先に試す(トークンは使わないので、だめでもそのまま次に使える)。
- * WebTransport が使えれば次に試し、開けなければ WebSocket にする。
- * WebTransport には Cookie が付かないので、/wt?token= にトークンを付ける。サーバーは CONNECT でトークンを使い、
- * RDCleanPath の要求にも同じトークンを求める。WebSocket に移るときは、newToken があればトークンを取り直す。
- * 返す token は RDCleanPath の要求に入れるもの。signal が中止になったら、次の道は試さない
+ * 中継への道を開く。エージェントの先なら WebRTC の DataChannel を先に試し、開けなければ WebSocket にする。
+ * signal が中止になったら、次の道は試さない
  */
 export async function openTransport(
-  o: Pick<
-    ConnectOptions,
-    "url" | "wt" | "rtc" | "token" | "newToken" | "onLog" | "signal"
-  >,
+  o: Pick<ConnectOptions, "url" | "rtc" | "onLog" | "signal">,
   openers: TransportOpeners = defaultOpeners(),
-): Promise<{ stream: Transport; kind: TransportKind; token: string }> {
+): Promise<{ stream: Transport; kind: TransportKind }> {
   const log = o.onLog ?? (() => {});
-  let token = o.token;
   const live = () => {
     if (o.signal?.aborted) throw new Error(ABORTED);
   };
@@ -143,7 +121,6 @@ export async function openTransport(
       return {
         stream: await openers.rtc({ ...o.rtc, signal: o.signal }),
         kind: "WebRTC",
-        token,
       };
     } catch (e) {
       live();
@@ -152,26 +129,7 @@ export async function openTransport(
       );
     }
   }
-  if (o.wt && openers.wt) {
-    try {
-      return {
-        stream: await openers.wt(
-          `${o.wt}?token=${encodeURIComponent(o.token)}`,
-          WT_TIMEOUT_MS,
-        ),
-        kind: "WebTransport",
-        token,
-      };
-    } catch (e) {
-      live();
-      log(
-        `WebTransport が使えないので WebSocket にする (${e instanceof Error ? e.message : e})`,
-      );
-      if (o.newToken) token = await o.newToken();
-      live();
-    }
-  }
-  return { stream: await openers.ws(o.url), kind: "WebSocket", token };
+  return { stream: await openers.ws(o.url), kind: "WebSocket" };
 }
 
 const ABORTED = "つなぐのに時間がかかりすぎたか、取り消した";
@@ -181,7 +139,7 @@ export async function connect(
   openers?: TransportOpeners,
 ): Promise<Session> {
   const log = o.onLog ?? (() => {});
-  const { stream, kind, token } = await openTransport(o, openers);
+  const { stream, kind } = await openTransport(o, openers);
   log(`中継: ${kind}`);
   if (o.signal?.aborted) {
     stream.close();
@@ -194,7 +152,7 @@ export async function connect(
     stream.write(
       cleanpath.request(
         x224.connectionRequest(x224.PROTOCOL.HYBRID),
-        token,
+        o.token,
         o.destination,
       ),
     );

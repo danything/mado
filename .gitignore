@@ -1,4 +1,4 @@
-# CI が MSI を作る場所(.github/workflows)
+# CI がリリースのものを作る場所(.github/workflows)
 dist/
 # 手元で動かすときの設定とデータ (秘密が入る)
 mado.dev.json
@@ -7,7 +7,7 @@ data/
 bin/
 obj/
 logs/
-# WebTransport の試験(tools/wt-e2e/run.sh)が書く
-tools/wt-e2e/.ca.crt
+# RDP の中継の試験(tools/relay-e2e/run.sh)が書く
+tools/relay-e2e/.ca.crt
 # 試験の出力 (tests/e2e の画面)
 out/

@@ -2,9 +2,9 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 
-namespace Mado;
+namespace Mado.Agent;
 
-/// <summary>DPAPI(CryptProtectData / CryptUnprotectData)。保護は試験と、手元で作るとき用</summary>
+/// <summary>DPAPI(CryptProtectData / CryptUnprotectData)</summary>
 [SupportedOSPlatform("windows")]
 internal static unsafe partial class Dpapi
 {

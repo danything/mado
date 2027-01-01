@@ -8,7 +8,7 @@ using System.Threading.Channels;
 namespace Mado.Tests;
 
 /// <summary>
-/// 中継をバイトの流れ(WebTransport の stream と同じ形)で動かす。RDCleanPath の要求を細かく分けて送り、
+/// 中継をバイトの流れで動かす。RDCleanPath の要求を細かく分けて送り、
 /// 手元の偽の RDP サーバー(X.224 の接続確認と TLS)とのあいだで、行きと帰りのバイトが通ることを見る
 /// </summary>
 [TestClass]
@@ -198,17 +198,15 @@ public class RelayTests
     }
 
     [TestMethod]
-    public async Task Serve_は数を戻して開け閉めをログに残す()
+    public async Task Serve_は開け閉めをログに残す()
     {
         var ch = new FakeChannel();
         var logs = new List<string>();
-        var count = 0;
-        var relay = Relay.Serve("wt", "u", ch, _ => null, logs.Add, d => count += d, CancellationToken.None);
+        var relay = Relay.Serve("u", ch, _ => null, logs.Add, CancellationToken.None);
         ch.Feed(Request("bad", X224Request));
         await relay.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
-        Assert.AreEqual(0, count);
-        Assert.AreEqual("wt open: u", logs.First());
-        Assert.AreEqual("wt close: u", logs.Last());
+        Assert.AreEqual("ws open: u", logs.First());
+        Assert.AreEqual("ws close: u", logs.Last());
         Assert.Contains(l => l.StartsWith("u: relay failed: proxy_auth"), logs);
     }
 

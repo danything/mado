@@ -9,7 +9,7 @@
     });
 }
 @{ var amt = Model.Type == "amt"; }
-<div id="home" data-version="@Model.Version" data-ws="@Model.Ws"@Markup.Attr("data-wt", Model.Wt)@Markup.Attr("data-stun", Model.Stun)
+<div id="home" data-version="@Model.Version" data-ws="@Model.Ws"@Markup.Attr("data-stun", Model.Stun)
      @Markup.Attr("data-target", Model.Name)@Markup.Attr("data-agent", Model.Agent ? "" : null)@Markup.Attr("data-inside", Model.Inside ? "" : null) data-logins="@Model.Logins">
   <div class="column">
     <header class="brand">

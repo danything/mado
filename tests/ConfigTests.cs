@@ -26,7 +26,6 @@ public class ConfigTests
         Assert.HasCount(1, c.Targets);
         Assert.AreEqual(new Target("localhost", "127.0.0.1", 3389), c.Targets[0]);
         Assert.AreEqual("https://md.example.com", c.Origin);
-        Assert.AreEqual(8788, c.StatusPort);
     }
 
     [TestMethod]
@@ -72,15 +71,10 @@ public class ConfigTests
     }
 
     [TestMethod]
-    [DataRow("", 443)]
-    [DataRow(", \"webtransport\": true", 443)]
-    [DataRow(", \"webtransport\": false", 0)]
-    [DataRow(", \"webtransport\": { \"port\": 8443 }", 8443)]
-    [DataRow(", \"webtransport\": { \"port\": 0 }", 0)]
-    [DataRow(", \"listen\": { \"https\": 9443 }", 9443)]
-    public async Task webtransport_は既定で_https_と同じ_port(string extra, int port)
+    public void もう使わない項目が残っていても読める()
     {
-        Assert.AreEqual(port, Load($"{{ {Base}{extra} }}").WebTransportPort);
+        var c = Load($$"""{ {{Base}}, "webtransport": false, "status": { "port": 0 }, "update": { "enabled": false } }""");
+        Assert.AreEqual("md.example.com", c.Host);
     }
 
     [TestMethod]
@@ -109,17 +103,7 @@ public class ConfigTests
     }
 
     [TestMethod]
-    public async Task tls_が_off_なら_webtransport_は使わない()
-    {
-        Assert.AreEqual(0, Load($"{{ {Base}, \"tls\": \"off\" }}").WebTransportPort);
-        var e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"tls\": \"off\", \"webtransport\": {{ \"port\": 443 }} }}"));
-        Assert.Contains("acme", e.Message);
-        e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"webtransport\": 1 }}"));
-        Assert.Contains("webtransport", e.Message);
-    }
-
-    [TestMethod]
-    public async Task tls_が_proxy_なら_origin_は_https_で_ACME_も_webtransport_も使わない()
+    public async Task tls_が_proxy_なら_origin_は_https_で_ACME_は使わない()
     {
         const string proxy = """
             "host": "md.example.com",
@@ -131,10 +115,7 @@ public class ConfigTests
         var c = Load($"{{ {proxy} }}");
         Assert.AreEqual("https://md.example.com", c.Origin);
         Assert.AreEqual(8080, c.Listen.Http);
-        Assert.AreEqual(0, c.WebTransportPort);
-        var e = Assert.Throws<ConfigException>(() => Load($"{{ {proxy}, \"webtransport\": true }}"));
-        Assert.Contains("acme", e.Message);
-        e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"tls\": \"https\" }}"));
+        var e = Assert.Throws<ConfigException>(() => Load($"{{ {Base}, \"tls\": \"https\" }}"));
         Assert.Contains("proxy", e.Message);
     }
 
