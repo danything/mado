@@ -40,7 +40,7 @@ mado はログインの確認と、ブラウザと RDP サーバーの間の中�
 | `web/`           | 画面。TypeScript と [Blades CSS](https://blades.dev/)。見た目と言葉の決まりは [docs/design.md](docs/design.md)。RDP クライアントは `web/rdp/`(詳しくは [docs/rdp-client.md](docs/rdp-client.md))、AMT は `web/amt/`(SOL の端末は xterm.js。[docs/amt.md](docs/amt.md))、Talos のダッシュボードは mado が書くページに、mado が送る値を `web/pages/talos.ts` が入れる([docs/talos.md](docs/talos.md))。bun で型を確かめ、ページごとに束ねて縮めて exe に埋め込む(`web/web.targets`)                                                                                     |
 | `agent/`         | エージェント(`mado-agent.exe`、Native AOT、Windows のサービス)。mado から届かない PC に入れ、mado へ外向きにつないで RDP を中継する(下の「エージェント」、[docs/agent.md](docs/agent.md))。中継は server の `Relay.cs` を使う                                                                                                                                                                                                                                                                                                                                         |
 | `tray/`          | タスクトレイ(`mado-tray.exe`、Native AOT)。WinForms は AOT で使えないので `Shell_NotifyIcon` を直接呼ぶ。サインイン時に起動する                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `installer/`     | MSI(WiX v5)。サービスの登録、`msquic.dll`、トレイの自動起動、ファイアウォール(TCP 80 / 443、UDP 443)、`C:\ProgramData\mado` の権限。エージェントは `mado-agent.wxs`                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `installer/`     | MSI(WiX v5)。サービスの登録、`msquic.dll`、トレイの自動起動、ファイアウォール(TCP 80 / 443、UDP 443)、`C:\ProgramData\mado` の権限                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `Dockerfile`     | Linux のコンテナのイメージ(`ghcr.io/danything/mado`。下の「コンテナで動かす」)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `tools/wt-e2e/`  | WebTransport とエージェントの試験。Linux のコンテナで mado・エージェント・xrdp を動かし、headless の Chromium でつなぐ(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `tools/amt-e2e/` | AMT の試験。Linux のコンテナで mado と偽の AMT を動かし、電源と SOL を試す。Talos のダッシュボードと電源の操作は、試験の側が立てる偽の Talos API(gRPC、mTLS)を読む(試験は `tests/e2e`)                                                                                                                                                                                                                                                                                                                                                                                |
@@ -107,15 +107,18 @@ mado から TCP で届かない PC(CGNAT の回線の先など)は、PC に `mad
 どちらもエージェントが自分の `127.0.0.1` の RDP へつなぎ、画面からは RDP の先と同じに見える(診断の「中継:」に `WebRTC` か `WebTransport`・`WebSocket` と出る)。
 エージェントがつながっていなければ「エージェントが mado につながっていない」と出る。仕組みは [docs/agent.md](docs/agent.md)。
 
-1. [リリース](https://github.com/danything/mado/releases)の `mado-agent.msi` を PC に入れる。サービス `mado-agent` ができる(`C:\ProgramData\mado-agent` は SYSTEM と Administrators だけが読める)
-2. 管理者で `C:\ProgramData\mado-agent\agent.json` を書く:
-   `{ "server": "https://md.example.com", "name": "OD00", "key_file": "agent.key.dpapi", "rdp_port": 3389 }`(`key_file` と `rdp_port` は省略できる)
-3. 管理者で `& "C:\Program Files\mado-agent\mado-agent.exe" keygen` を動かす。鍵(32 バイト)を DPAPI で保護して `key_file` に置き、mado.json に書く行を出す
-4. mado.json の `targets` にその行(`{ "name": "OD00", "type": "agent", "key_sha256": "…" }`)を足して mado を起動し直し、`Restart-Service mado-agent` する
+1. [リリース](https://github.com/danything/mado/releases)の `mado-agent.zip` を展開し、管理者で動かす:
+   `.\mado-agent.exe install --server https://md.example.com --name OD00`
+2. 最後に出る行(`{ "name": "OD00", "type": "agent", "key_sha256": "…" }`)を mado.json の `targets` に足して、mado を起動し直す
 
-鍵は SHA-256 だけを mado に書く。漏れたら `keygen --force` で作り直し、`key_sha256` を替える。同じ名前で 2 本目がつながると古いほうを切る。
-ログは `C:\ProgramData\mado-agent\logs\mado-agent.log`。自動更新はまだ無いので、新しい `mado-agent.msi` を手で入れる。
-WebRTC には MSI が入れる `datachannel.dll`([libdatachannel](https://github.com/paullouisageneau/libdatachannel)、MPL-2.0)を使う。読めなければログに書き、mado の中継だけで動く。
+サービス `mado-agent` ができ、`C:\ProgramData\mado-agent`(SYSTEM と Administrators だけが読める)に設定 `agent.json` と、DPAPI で保護した鍵を置く。RDP の port が 3389 でなければ `agent.json` に `"rdp_port"` を足して `Restart-Service mado-agent` する。
+
+版を上げるときは、新しい zip の `.\mado-agent.exe install` を動かす。設定と鍵はそのまま使い、新しいほうが起動しなければ前のものに戻る。v0.25 までの MSI で入れたものも、これで置き換わる。
+外すときは `mado-agent.exe uninstall`(設定と鍵は残る)。「インストールされているアプリ」には出ない。
+
+鍵は SHA-256 だけを mado に書く。漏れたら `& "C:\Program Files\mado-agent\mado-agent.exe" keygen --force` で作り直し、`key_sha256` を替える。同じ名前で 2 本目がつながると古いほうを切る。
+ログは `C:\ProgramData\mado-agent\logs\mado-agent.log`。
+WebRTC には zip に入っている `datachannel.dll`([libdatachannel](https://github.com/paullouisageneau/libdatachannel)、MPL-2.0)を使う。読めなければログに書き、mado の中継だけで動く。
 
 ## コンテナで動かす
 
@@ -218,4 +221,4 @@ libdatachannel は CI で Windows の DataChannel を動かさないので自動
 
 ## ライセンス
 
-AGPL-3.0。Blades CSS と xterm.js は MIT、htmx は 0BSD。エージェントの MSI に入れる libdatachannel(`datachannel.dll`)は MPL-2.0(ソースは https://github.com/paullouisageneau/libdatachannel 、中の OpenSSL は Apache-2.0)。`web/amt/ider.ts` は Intel の UI Toolkit(Apache-2.0)を元にしている(出典はファイルの頭)。`server/talos/proto/` は siderolabs/talos の `api/` から使う分だけを写したもの(MPL-2.0。各ファイルの頭に元の場所)。
+AGPL-3.0。Blades CSS と xterm.js は MIT、htmx は 0BSD。エージェントの zip に入れる libdatachannel(`datachannel.dll`)は MPL-2.0(ソースは https://github.com/paullouisageneau/libdatachannel 、中の OpenSSL は Apache-2.0)。`web/amt/ider.ts` は Intel の UI Toolkit(Apache-2.0)を元にしている(出典はファイルの頭)。`server/talos/proto/` は siderolabs/talos の `api/` から使う分だけを写したもの(MPL-2.0。各ファイルの頭に元の場所)。

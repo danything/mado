@@ -2,7 +2,7 @@
   <!--
     エージェントの WebRTC に使う libdatachannel(MPL-2.0、docs/agent.md の「エージェントの WebRTC」)。agent/MadoAgent.csproj が読む。
     Windows の x64 向けのときだけ、GitHub のリリースの zip を 1 回だけ取り、リリースの digest(sha256)と合うのを確かめてから
-    datachannel.dll(OpenSSL を中に入れたもの)を取り出して mado-agent.exe の隣に置く。MSI(installer/mado-agent.wxs)にも入る。
+    datachannel.dll(OpenSSL を中に入れたもの)を取り出して mado-agent.exe の隣に置く。リリースの zip にも入る。
     取ったものはリポジトリの直下の obj/vendor/ に置き、確かめた印(verified)があれば 2 回目からは通信しない(web/web.targets と同じ)。
     Linux(e2e)は OS に入れた libdatachannel.so を使う(tools/wt-e2e/Dockerfile がソースから作る)。
     版は Renovate が上げ、sha256 も同じ PR で書き換える(scripts/renovate-post-upgrade.mjs。

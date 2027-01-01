@@ -57,6 +57,7 @@ internal sealed class AgentConfigException(string message) : Exception(message);
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     ReadCommentHandling = JsonCommentHandling.Skip,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(AgentConfig.Raw))]
 internal sealed partial class AgentConfigJson : JsonSerializerContext;

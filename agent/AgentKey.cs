@@ -17,8 +17,16 @@ internal static class AgentKey
         return key;
     }
 
-    /// <summary>鍵を作って path に置き、SHA-256(16 進)を返す。鍵そのものは出さない。前の鍵は force のときだけ上書きする</summary>
-    public static string Generate(string path, bool force)
+    /// <summary>mado.json の targets に書く行</summary>
+    public static string TargetLine(AgentConfig config)
+    {
+        var key = Read(config.KeyFile);
+        try { return $$"""{ "name": "{{config.Name}}", "type": "agent", "key_sha256": "{{Convert.ToHexStringLower(SHA256.HashData(key))}}" }"""; }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    /// <summary>鍵を作って path に置く。前の鍵は force のときだけ上書きする</summary>
+    public static void Generate(string path, bool force)
     {
         if (File.Exists(path) && !force) throw new IOException($"{path} がもうある。作り直すなら --force(mado.json の key_sha256 も替える)");
         var key = RandomNumberGenerator.GetBytes(AgentProtocol.KeyBytes);
@@ -29,7 +37,6 @@ internal static class AgentKey
             var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             using (var f = new FileStream(path, options)) f.Write(data);
-            return Convert.ToHexStringLower(SHA256.HashData(key));
         }
         finally
         {
