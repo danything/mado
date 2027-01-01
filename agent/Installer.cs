@@ -49,8 +49,11 @@ internal static partial class Installer
         try
         {
             Stop();
-            RemoveMsi();
-            if (!here) Place(AppContext.BaseDirectory, "");
+            if (!here)
+            {
+                RemoveMsi();
+                Place(AppContext.BaseDirectory, "");
+            }
             Register();
             Start();
         }
@@ -61,15 +64,19 @@ internal static partial class Installer
             Place(Dir, ".old");
             Register();
             Start();
+            DeleteBackup();
             throw new InstallException("前のものに戻した");
         }
-        finally
-        {
-            foreach (var f in Files) File.Delete(Path.Combine(Dir, f + ".old"));
-        }
+        DeleteBackup();
         Console.WriteLine($"サービス {Name} を入れて起動した({Dir})");
         Console.WriteLine("mado.json の targets に足す(もうあればそのまま):");
         Console.WriteLine(AgentKey.TargetLine(config));
+    }
+
+    /// <summary>控えを消す。戻すのにも失敗したときは呼ばず、手で戻せるように残す</summary>
+    static void DeleteBackup()
+    {
+        foreach (var f in Files) File.Delete(Path.Combine(Dir, f + ".old"));
     }
 
     /// <summary>サービスとプログラムを消す。設定と鍵(ProgramData)は残す</summary>
