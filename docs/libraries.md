@@ -91,11 +91,11 @@ mado が外から取って使っているものと、ほかの候補を並べる
 
 | 候補                                                | 星   | 最新               | ライセンス       | 結論                                                                                |
 | --------------------------------------------------- | ---- | ------------------ | ---------------- | ----------------------------------------------------------------------------------- |
-| **[WiX](https://github.com/wixtoolset/wix) v5**     | 1.2k | 5.0.2(2024-10-05)  | MS-RL            | 使う。v5 の中では最後の版                                                           |
+| **[WiX](https://github.com/wixtoolset/wix) v5**     | 1.2k | 5.0.2(2024-10-05)  | MS-RL            | 使う。維持費の要らない最後の系列(v5)で、その中の最新                                |
 | WiX v7                                              | 1.2k | 7.0.1(2026-10-26)  | MS-RL + 維持費   | v6 から、収入につながる使い方に[維持費](https://opensourcemaintenancefee.org)が要る |
 | [WixSharp](https://github.com/oleg-shilo/wixsharp)  | 1.3k | 2.15.1(2026-12-21) | MIT              | C# で書けるが、中で WiX を使う。維持費の話は同じ                                    |
 | [Inno Setup](https://github.com/jrsoftware/issrc)   | 5.8k | 7.1.1(2026-10-28)  | 独自(BSD に近い) | よく更新されているが、できるのは exe。MSI ではない                                  |
-| [NSIS](https://github.com/NSIS-Dev/nsis)            | 0.9k | 3.x                | zlib/libpng など | 同じく exe                                                                          |
+| [NSIS](https://github.com/NSIS-Dev/nsis)            | 0.9k | 3.13(2026-09-27)   | zlib/libpng など | 同じく exe                                                                          |
 | [MSIX](https://github.com/microsoft/msix-packaging) | 1.1k | OS に付く          | MIT              | アプリを囲って入れる形式。ProgramData の権限を決める使い方に合わない                |
 
 **見直すとき**: v5 は 2 年以上新しい版が出ていない。v5 に脆弱性が出たとき、または新しい Windows で動かなくなったときは、維持費を払って上げるか、ほかへ移るかを決める。
