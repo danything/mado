@@ -85,6 +85,9 @@ jobs:
           $version = ([xml](Get-Content server/Mado.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           wix build installer/mado.wxs -arch x64 -ext WixToolset.Firewall.wixext -ext WixToolset.Util.wixext `
             -d Version=$version -d PublishDir=publish -o dist/mado.msi
-          wix build installer/mado-agent.wxs -arch x64 -ext WixToolset.Util.wixext `
-            -d Version=$version -d PublishDir=publish-agent -o dist/mado-agent.msi
-          Get-Item publish/mado.exe, publish/mado-tray.exe, dist/mado.msi, publish-agent/mado-agent.exe, publish-agent/datachannel.dll, dist/mado-agent.msi | ForEach-Object { "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+          Get-Item publish/mado.exe, publish/mado-tray.exe, dist/mado.msi, publish-agent/mado-agent.exe, publish-agent/datachannel.dll | ForEach-Object { "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+      # エージェントを本物のサービスとして入れる・上げる・戻す・外す
+      - shell: pwsh
+        run: agent/install-test.ps1 publish-agent
+        env:
+          GH_TOKEN: ${{ github.token }}
