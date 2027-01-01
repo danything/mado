@@ -195,6 +195,8 @@ exe(Native AOT)と MSI は Windows でしか作れないので、CI(`windows-lat
 
 ### 外から取るもの
 
+使っているものと、比べた候補の表は [docs/libraries.md](docs/libraries.md)。
+
 ビルドと lint は、使う道具と画面が読むものをそのときに 1 回だけ取り、`web/web.targets` に書いた値と合うのを確かめてから使う(合わなければ展開する前に止まる)。
 取ったものはリポジトリの直下の `obj/vendor/` に置き、確かめた印があれば 2 回目からは通信しない。
 
