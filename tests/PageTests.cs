@@ -16,8 +16,8 @@ public class PageTests
         new("z440-talos", "/talos/z440-talos", "Talos・ダッシュボード", false),
     ];
 
-    static HomePage Home(string? type, string? name = "z440-amt", bool agent = false, string? wt = null) =>
-        new("e2e", "v1.2.3", Links, type, name, agent, "wss://md.example.com/ws", wt, null, """[["amt","z440-amt"]]""");
+    static HomePage Home(string? type, string? name = "z440-amt", bool agent = false) =>
+        new("e2e", "v1.2.3", Links, type, name, agent, "wss://md.example.com/ws", null, """[["amt","z440-amt"]]""");
 
     [TestMethod]
     public async Task 一覧はつなぐ先のページへのリンクで_いまの先に印()
@@ -37,7 +37,7 @@ public class PageTests
         Assert.Contains("""<nav id="target-field" hx-boost:inherited="swap:innerMorph""", html);
         Assert.DoesNotContain("<body hx-boost", html);
         // 無いものは data-* を書かない(Razor は null でも data-x="" と書く)
-        Assert.DoesNotContain("data-wt", html);
+        Assert.DoesNotContain("data-stun", html);
         Assert.DoesNotContain("data-agent", html);
         Assert.DoesNotContain("data-target", html);
     }
@@ -83,7 +83,7 @@ public class PageTests
     [TestMethod]
     public async Task RDP_の先は_Windows_の欄と_RDP_の画面()
     {
-        var html = await Markup.Render(Mado.Slices.Home.Create(Home("rdp", "書斎の PC", agent: true, wt: "https://md.example.com/wt")));
+        var html = await Markup.Render(Mado.Slices.Home.Create(Home("rdp", "書斎の PC", agent: true)));
         Assert.Contains("<span>Windows のユーザー名</span>", html);
         Assert.Contains("<span>パスワード</span>", html);
         Assert.Contains("<button type=\"submit\">接続</button>", html);
@@ -91,7 +91,6 @@ public class PageTests
         Assert.Contains("<strong id=\"current\" class=\"live\">書斎の PC</strong>", html);
         Assert.Contains("<dialog id=\"cert\"", html);
         Assert.DoesNotContain("id=\"amt\"", html);
-        Assert.Contains("data-wt=\"https://md.example.com/wt\"", html);
         Assert.Contains("""data-target="書斎の PC" data-agent="" data-logins""", html);
         Assert.Contains("""<link rel="modulepreload" href="/assets/rdp.js" />""", html);
         Assert.DoesNotContain("rfx.worker.js\" />", html);

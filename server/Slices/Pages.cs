@@ -14,7 +14,7 @@ public sealed record TargetLink(string Name, string Href, string Kind, bool Curr
 /// Inside は AMT の先を中からの道(エージェント経由。SOL・IDE-R は無い)で扱うとき(docs/amt-local.md)
 /// </summary>
 public sealed record HomePage(string User, string Version, TargetLink[] Targets, string? Type, string? Name, bool Agent,
-    string Ws, string? Wt, string? Stun, string Logins, bool Inside = false);
+    string Ws, string? Stun, string Logins, bool Inside = false);
 
 /// <summary>Talos のダッシュボード(/talos/&lt;名前&gt;)。中身の値は /ws/talos で mado が送る(DashMessage)</summary>
 public sealed record TalosPage(string Name, string Ws, TalosNote? Note);

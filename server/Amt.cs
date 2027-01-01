@@ -164,9 +164,8 @@ internal static class AmtRelay
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     public static async Task Serve(string user, IRelayChannel client, Func<string?, Target?> authorize,
-        Action<string> log, Action<int> sessions, CancellationToken ct)
+        Action<string> log, CancellationToken ct)
     {
-        sessions(+1);
         log($"amt open: {user}");
         try
         {
@@ -179,7 +178,6 @@ internal static class AmtRelay
         }
         finally
         {
-            sessions(-1);
             log($"amt close: {user}");
         }
     }

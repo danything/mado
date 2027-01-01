@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Mado;
 
 /// <summary>
-/// 中継の使い捨てのトークン。/api/token が出し、/ws は RDCleanPath の proxy_auth で、/wt は CONNECT で使う。
+/// 中継の使い捨てのトークン。/api/token が出し、/ws は RDCleanPath の proxy_auth で使う。
 /// 使った jti を期限まで覚えて、2 度目を弾く
 /// </summary>
 internal sealed class RelayTokens(Signer signer, int ttlSeconds)

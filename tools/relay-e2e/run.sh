@@ -1,11 +1,12 @@
 #!/bin/sh
-# mado を Linux のコンテナで動かす。WebTransport の試験用。
+# mado を Linux のコンテナで動かす。RDP の中継の試験用。
 # 証明書は自前の CA で作り、data/tls.crt と data/tls.key に置く(残りが 30 日より多いので ACME には行かない)。
 # session.key は決まった値にして、試験(tests/e2e)がトークンを作れるようにする。
 # OIDC はログインのときにしか使わないので、でたらめな値でよい。
-#   wslc run --rm --name mado-e2e --network wtnet --network-alias mado.test -v "<リポジトリ>:/src" -w /src mado-wt-e2e sh tools/wt-e2e/run.sh
+#   wslc run --rm --name mado-e2e --network madonet --network-alias mado.test -v "<リポジトリ>:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/relay-e2e/run.sh
 # 画面は dotnet build server が書き出して埋め込む。試験の側は e2e.sh。
 set -e
+apt-get update -qq >/dev/null && apt-get install -y -qq openssl >/dev/null
 D=/tmp/mado-e2e
 rm -rf $D && mkdir -p $D/data
 cd $D
@@ -17,8 +18,7 @@ printf "subjectAltName=DNS:mado.test\nextendedKeyUsage=serverAuth\n" > ext.cnf
 openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out leaf.crt -days 60 -extfile ext.cnf 2>/dev/null
 cat leaf.crt ca.crt > data/tls.crt
 # Chrome に信頼させる CA。e2e.sh の側で NSS に入れる。
-# --ignore-certificate-errors-spki-list は TCP の https には効くが、WebTransport(QUIC)には効かない
-cp ca.crt /src/tools/wt-e2e/.ca.crt
+cp ca.crt /src/tools/relay-e2e/.ca.crt
 # session.key は 32 バイトの 0x01
 printf '\001%.0s' $(seq 1 32) > data/session.key
 
@@ -34,9 +34,7 @@ cat > mado.json <<EOF
     { "name": "xrdp", "host": "xrdp", "port": 3389 },
     { "name": "xrdp-agent", "type": "agent", "key_sha256": "$AGENT_SHA" },
     { "name": "offline", "type": "agent", "key_sha256": "$(printf '0%.0s' $(seq 1 64))" }
-  ],
-  "status": { "port": 0 },
-  "update": { "enabled": false }
+  ]
 }
 EOF
 

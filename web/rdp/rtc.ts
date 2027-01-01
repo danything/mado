@@ -1,7 +1,7 @@
 // エージェントの先へ、WebRTC の DataChannel でブラウザから直接つなぐ(docs/agent.md の「流れ」)。
 // offer は候補が揃うのを待ってから送る(trickle にしない)。mado の POST /api/rtc/<先> がエージェントへ回し、answer を返す。
 // DataChannel `rdp`(順序あり・再送あり)が開いたら、その上で RDCleanPath から先を今と同じに話す。
-// 開かなければ呼んだ側(openTransport)が mado の中継(/wt・/ws)に移る。
+// 開かなければ呼んだ側(openTransport)が mado の中継(/ws)に移る。
 
 import { RtcStream } from "./stream.ts";
 

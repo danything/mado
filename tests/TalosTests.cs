@@ -11,7 +11,7 @@ namespace Mado.Tests;
 
 /// <summary>
 /// Talos のダッシュボード。設定の読み込み、talosconfig の期限、ダッシュボードの中身(CPU とプロセスの割合)、/ws/talos の中継と電源の操作(偽の Talos API)。
-/// DPAPI は Windows でだけ試す。Talos API と TLS は TalosApiTests
+/// Talos API と TLS は TalosApiTests
 /// </summary>
 [TestClass]
 [DoNotParallelize] // 中継の同時の数(TalosRelay の静的な数)を数える試験があるため
@@ -38,14 +38,14 @@ public class TalosTests
     [TestMethod]
     public async Task talos_の先を書ける()
     {
-        var (c, dir) = Load("""{ "name": "z", "type": "talos", "talosconfig": "talosconfig.dpapi", "node": "10.10.0.4", "endpoints": ["10.10.0.4", "10.0.0.2"] }""");
+        var (c, dir) = Load("""{ "name": "z", "type": "talos", "talosconfig": "talosconfig", "node": "10.10.0.4", "endpoints": ["10.10.0.4", "10.0.0.2"] }""");
         var target = c.Talos("z")!;
         Assert.AreEqual("talos", target.Type);
         Assert.AreEqual("10.10.0.4", target.Host);
         Assert.IsNull(c.Amt("z"));
         Assert.IsNull(c.Rdp("z"));
         var t = target.Talos!;
-        Assert.AreEqual(Path.Combine(dir, "talosconfig.dpapi"), t.Talosconfig);
+        Assert.AreEqual(Path.Combine(dir, "talosconfig"), t.Talosconfig);
         Assert.AreEqual("10.10.0.4", t.Node);
         Assert.AreSequenceEqual(["10.10.0.4", "10.0.0.2"], t.Endpoints);
         Assert.IsEmpty(c.Warnings!);
@@ -63,10 +63,10 @@ public class TalosTests
     public async Task AMT_の先の中の古い_talos_は別の_talos_の先として読む()
     {
         // v0.13 の形。gitops の mado.json を書き直す前に新しい mado が動いても落ちないように、読んで知らせる
-        var (c, dir) = Load("""{ "name": "z", "type": "amt", "host": "10.10.0.3", "talos": { "talosconfig": "talosconfig.dpapi", "node": "10.10.0.4" } }""");
+        var (c, dir) = Load("""{ "name": "z", "type": "amt", "host": "10.10.0.3", "talos": { "talosconfig": "talosconfig", "node": "10.10.0.4" } }""");
         Assert.AreEqual(new Target("z", "10.10.0.3", Target.AmtHttp, TargetKind.Amt), c.Amt("z"));
         var t = c.Talos("z のダッシュボード")!.Talos!;
-        Assert.AreEqual(Path.Combine(dir, "talosconfig.dpapi"), t.Talosconfig);
+        Assert.AreEqual(Path.Combine(dir, "talosconfig"), t.Talosconfig);
         Assert.AreSequenceEqual(["10.10.0.4"], t.Endpoints);
         Assert.AreSequenceEqual(["z", "z のダッシュボード"], c.Targets.Select(x => x.Name));
         Assert.Contains("古い形", c.Warnings!.Single());
@@ -490,20 +490,5 @@ public class TalosTests
         Assert.AreEqual(new TalosPowerResult(false, "permission denied", "Reboot: not authorized"), await TalosPowerCommand.Run(Opts, TalosPower.Reboot, _ => m, logged.Add, default));
         Assert.Contains("permission denied", logged.Single());
         Assert.AreEqual(new TalosPowerResult(false, "talosconfig unreadable"), await TalosPowerCommand.Run(Opts, TalosPower.Reboot, _ => throw new TalosException("talosconfig unreadable"), _ => { }, default));
-    }
-
-    // ---- Windows だけ ----
-
-    [TestMethod]
-    [OSCondition(OperatingSystems.Windows)]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public async Task DPAPI_で保護したものを開ける()
-    {
-        var plain = Talosconfig(DateTimeOffset.UtcNow.AddDays(90));
-        var file = Path.Combine(Directory.CreateTempSubdirectory("mado-talos-").FullName, "talosconfig.dpapi");
-        File.WriteAllBytes(file, Dpapi.Protect([.. plain]));
-        Assert.AreEqual(-1, File.ReadAllBytes(file).AsSpan().IndexOf("crt:"u8));
-        Assert.AreSequenceEqual(plain, TalosSecret.Read(file));
-        Assert.IsNotNull(TalosSecret.NotAfterOf(file));
     }
 }

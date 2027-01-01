@@ -24,13 +24,13 @@ SOL ではカーネルの文字しか見えないが、ダッシュボードな�
 ]
 ```
 
-| 項目          | 内容                                                                                                                                                   |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`        | 一覧に出す名前。要る                                                                                                                                   |
-| `type`        | `"talos"`                                                                                                                                              |
-| `talosconfig` | talosconfig(下の「鍵の扱い」)。Windows では DPAPI で保護したもの、Linux では平文のファイル。相対なら mado.json の場所から。役割は `os:operator` にする |
-| `node`        | 見るノード(talosctl の `--nodes` にあたる。頼みに gRPC のメタデータ `node` で付ける)。アドレスかホスト名                                               |
-| `endpoints`   | Talos API の入口(`--endpoints`)。前から順につなぐ。既定は `[node]`                                                                                     |
+| 項目          | 内容                                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| `name`        | 一覧に出す名前。要る                                                                                      |
+| `type`        | `"talos"`                                                                                                 |
+| `talosconfig` | talosconfig(下の「鍵の扱い」)。平文のファイル。相対なら mado.json の場所から。役割は `os:operator` にする |
+| `node`        | 見るノード(talosctl の `--nodes` にあたる。頼みに gRPC のメタデータ `node` で付ける)。アドレスかホスト名  |
+| `endpoints`   | Talos API の入口(`--endpoints`)。前から順につなぐ。既定は `[node]`                                        |
 
 `host`・`port`・`tls`・`cert_sha256` は書かない(行き先は `node` と `endpoints`)。値の形が違えば起動のときに止まる。
 v0.18 までの `talosctl`(talosctl の場所)は読み飛ばし、起動のときに「使わなくなった」と知らせる(消してよい)。
@@ -59,7 +59,7 @@ v0.13 では AMT の先の中に `"talos": { … }` を書いていた。今の 
   トークンの中の先が talos の先のときだけ読む(RDP や AMT の先のトークンでは読まない)。ブラウザはこのほかに何も送れず、読む先と鍵は mado.json だけで決まる
 - mado が流すのは値だけの JSON(`server/Slices/Pages.cs` の `DashMessage`)で、`stat`・`log`・`note` のどれか 1 つが入る: 中身(2 秒ごと)、ログの行(100 ms ごとにまとめる。つなぎ直したら `reset`)、バーの文(読めない理由・期限の知らせ・閉じる理由)。文も数の書き方も mado が決める(`server/TalosText.cs`)。画面(`web/pages/talos.ts`)は HTML を読まず、`Talos.cshtml` の `data-text`(字)・`data-set`(属性)・`data-meter`(メーターの線。前の長さから CSS の animation で動く)と、`data-list` の `<template>` の写しに値を入れるだけ
 - 読むのは MachineService の `Version`・`Hostname`・`Memory`・`SystemStat`・`LoadAvg`・`Processes`・`ServiceList`(2 秒ごと、同じ HTTP/2 の接続に並べて)と、`Dmesg`(follow)・`Logs`(machined、follow、200 行遡る)。`talosctl dashboard` の Summary と Monitor にあたる。ネットワークの設定を変える画面は無い
-- 同時に開くのは 4 つまで。開いている間は接続として数え、その間は自動更新しない
+- 同時に開くのは 4 つまで
 - 電源の操作は `POST /api/talos/<名前>/shutdown` と `/reboot`。WS-Man の中継と同じく、Origin(別のサイトのページからの POST を受けない)とログイン(Cookie)を確かめ、talos の先だけを受ける。操作の名前はこの 2 つのほかは 404。
   頼むのはいつも `Shutdown{force: false}` / `Reboot{mode: DEFAULT}`(止める準備をする)で、ブラウザは中身を選べない。Talos が受け付けたら返る(止まり終わるのは待たない)。
   同時には 1 つだけ(ほかが動いていれば 409)、60 秒で返らなければ失敗にする。誰がどの先に頼んだかと結果をログに残す
@@ -86,25 +86,16 @@ talosconfig は Talos の `os:operator` の役割で作る(`talosctl config new 
 - それでも `os:operator` にするのは、AMT で既に強制電源オフ・強制再起動ができ(OS を止めずに切るので、etcd やディスクを壊すおそれがある)、Talos に止める準備をさせてから止める道を足すほうが、普段の操作が安全側になるから。決めたことは gitops の `docs/decisions.md`
 - `os:reader` の鍵のままでもダッシュボードは使えるが、電源の操作は Talos に断られる(PermissionDenied。画面は talosconfig を作り直すよう出す)
 
-### Linux(コンテナ)では Secret のファイル
+### Secret のファイルで渡す
 
 コンテナでは talosconfig を平文のファイルとして渡す。Kubernetes の Secret をボリュームで読み取りだけに置き(Secret のボリュームは tmpfs で、ノードのディスクには書かれない)、
 その場所を `talosconfig` に書く。読めるのは mado のコンテナ(uid 1654)だけにする(`defaultMode` と `fsGroup`)。中にシェルは無い。
-
-### Windows では DPAPI(LocalMachine)で保護して置く
-
-talosconfig は Windows の DPAPI で保護した形(`talosconfig.dpapi`)で `C:\ProgramData\mado\` に置く。
-
-- 保護の範囲は **LocalMachine**(サービスは LocalSystem で動くので)。LocalMachine はその PC のどのアカウントでも開けるので、**誰が読めるかはファイルの ACL で絞る**(`C:\ProgramData\mado` は SYSTEM と Administrators だけ)
-- DPAPI が守るのは、ファイルだけが外に出たとき(バックアップや、ディスクを別の PC で読まれたとき)。その PC の管理者からは守れない
-- mado は復号した talosconfig をディスクに書かない(v0.18 までは talosctl に名前付きパイプで渡していた)。ただし SChannel は保存していない鍵をクライアント証明書に使えないので、つないでいる間は鍵だけ Windows のキーコンテナ(CNG)に置き、閉じるときに消す。mado が落ちると残ることがある
-- Windows の mado は Ed25519 の鍵を扱えない(上の「Talos API の話し方」)。Talos 1.15 より前に作ったクラスタでは、Linux のコンテナの mado を使う
 
 ## 期限が切れたとき・切れそうなとき
 
 証明書は 90 日で切れる(切れると Talos が鍵を受け付けず、画面に理由が出る)。
 14 日を切るとバーに出る。管理者の talosconfig で `talosctl config new --roles os:operator --crt-ttl 2160h` して作り直し、
-コンテナなら Secret を入れ替え、Windows なら DPAPI で保護して置き直す。mado の再起動は要らない(開くたびにファイルを読む)。
+Secret を入れ替える。mado の再起動は要らない(開くたびにファイルを読む)。
 作者の環境(Kubernetes)での手順は gitops の `deploy/mado/README.md`。
 古い証明書は期限まで有効のまま(Talos のクライアント証明書は取り消せない)。漏れたときは Talos の CA ごと作り直すことになるので、`os:operator`(設定は変えられない)にとどめ、期限を短くしている。
 
@@ -112,7 +103,7 @@ talosconfig は Windows の DPAPI で保護した形(`talosconfig.dpapi`)で `C:
 
 - `dotnet run --project tests/Mado.Tests.csproj`
   - `tests/TalosTests.cs`: 設定の読み込みと間違い(古い `talosctl` は知らせるだけ)、証明書の期限(使う context の crt)、ダッシュボードの中身(CPU とプロセスの割合は前の回との差、一部だけ読めないとき・全部読めないとき)、ログの行の切り方、失敗の理由、
-    `/ws/talos` の中継(偽の Talos API で、トークンと先の種類、中身とログの値が流れること(Talos から来た字はそのまま字として)、読めない間の理由と薄くすること、閉じたら止まること、同時の数)、電源の操作(Shutdown / Reboot を頼む、PermissionDenied の理由)。Windows では DPAPI も
+    `/ws/talos` の中継(偽の Talos API で、トークンと先の種類、中身とログの値が流れること(Talos から来た字はそのまま字として)、読めない間の理由と薄くすること、閉じたら止まること、同時の数)、電源の操作(Shutdown / Reboot を頼む、PermissionDenied の理由)
   - `tests/TalosApiTests.cs`: 使う番号が `server/talos/proto/` と同じこと、手で書いたバイトを読めること、偽の gRPC のサーバー(Kestrel の HTTP/2)と話して返事を型にすること・ログの流れ・`grpc-status` の失敗・届かないとき、
     mTLS(Kestrel の https を相手に、Linux は OpenSSL、Windows は SslStream で。知らない CA とアドレスの違う証明書にはつながない)、Linux では openssl のコマンドで作った Ed25519 の鍵で OpenSSL どうしの mTLS(20 万バイトを同時に読み書き)、talosconfig から鍵を読むこと
   - `tests/PageTests.cs`: ページの HTML(名前は HTML として読ませない)、ダッシュボードの値の書き方、閉じた理由と読めない理由の文、期限の知らせ、電源の操作の結果の文、数の書き方、サービスの並べ方

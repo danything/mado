@@ -7,7 +7,7 @@ RDP は `web/rdp/` の TypeScript がすべて話す。mado のサーバーは R
 
 | 層             | 内容                                                                                                                                       | ファイル                                                                                     |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| 接続           | RDCleanPath(X.224 の接続要求を送り、接続確認と証明書チェーンを受け取る)、WebTransport / WebSocket の道、TPKT / Fast-Path の切り出し        | `rdcleanpath.ts` `x224.ts` `stream.ts`                                                       |
+| 接続           | RDCleanPath(X.224 の接続要求を送り、接続確認と証明書チェーンを受け取る)、WebSocket / DataChannel の道、TPKT / Fast-Path の切り出し         | `rdcleanpath.ts` `x224.ts` `stream.ts`                                                       |
 | 認証           | CredSSP と NTLMv2。MD4 / MD5 / RC4 / HMAC-MD5 は自前。Kerberos は未対応                                                                    | `credssp.ts` `ntlm.ts` `crypto.ts` `der.ts`                                                  |
 | 接続シーケンス | MCS / GCC、Client Info、ライセンス、Demand / Confirm Active、同期、Deactivate-Reactivate、回線の自動検出                                   | `connect.ts` `mcs.ts` `pdu.ts` `autodetect.ts`                                               |
 | 画面(旧来)     | 旧ビットマップ(planar 32bpp、Interleaved RLE)、RemoteFX(Surface Commands)、Frame Acknowledge、古い更新の間引き、Web Worker での復号        | `bitmap.ts` `rfx.ts` `surface.ts` `rfxpool.ts` `rfx.worker.ts`                               |
@@ -55,19 +55,16 @@ GFX のデータは ZGFX で別に圧縮されているので、効くのは旧�
 - 1 つのパケットは履歴より大きくならない。履歴の外を指す一致や、途中で切れた符号は例外にする
 - 診断の「圧縮:」に、伸長したパケットの数と前後のバイト数が出る。xrdp(旧来の描画)では約 1.7MB を 2.8MB に伸長した
 
-## 中継の道(WebTransport と WebSocket)
+## 中継の道
 
-RDCleanPath と、その後の RDP のバイトは、mado との 1 本の道に流す(`stream.ts`、`connect.ts` の `openTransport`)。
+RDCleanPath と、その後の RDP のバイトは、1 本の道に流す(`stream.ts`、`connect.ts` の `openTransport`)。
 
-- `/api/session` に `wt` があり、ブラウザに `WebTransport` があれば、先に WebTransport(HTTP/3、UDP)で `/wt` を開く。`ready` を 1.5 秒待ち、双方向の stream を 1 本開いてそこに流す
-- 開けなければ、黙って WebSocket(`/ws`)にする。サーバーが CONNECT を受けた後で待ち時間が切れることもあるので、トークンは取り直す
+- エージェントの先では、先に WebRTC の DataChannel で直接つなぐ([agent.md](agent.md))。開けなければ、黙って WebSocket にする
+- ほかの先は、mado の WebSocket(`/ws`)だけを使う
 - どちらも、届いたかたまりを溜めて要る分だけ切り出す(`ChunkStream`)。RDCleanPath の形も同じ
-- 診断の 1 行目に、使っている道(WebTransport / WebSocket)が出る
+- 診断の 1 行目に、使っている道(WebRTC / WebSocket)が出る
 
-サーバーは msquic を直接呼んで HTTP/3 と WebTransport を話す(`server/Quic/`)。Chrome は WebTransport の draft-02 を宣言してくるので、サーバーは draft-02 と draft-07 の両方を宣言する。輻輳制御は BBR。
-WebTransport の CONNECT には Cookie が付かないので、Origin と使い捨てのトークンで確かめる(`server/WebTransportRelay.cs`)。
-トークンは `/wt?token=` に付け、サーバーは CONNECT で使う(2 度目の CONNECT は 401)。RDCleanPath の proxy_auth には同じトークンを入れる。
-WebSocket に移るときは、`newToken` でトークンを取り直す。mado はパスをログに書かないので、トークンはログに残らない。
+v0.25 までは WebTransport(HTTP/3、UDP)もあった。UDP はリバースプロキシを通らず、コンテナでは使えないのでやめた。
 
 ## RDP サーバーの証明書
 
@@ -92,7 +89,7 @@ Windows の RDP の証明書の指紋は、接続先の PowerShell で調べら�
 
 証明書を作り直したとき(PC の名前を変えた、期限が来て作り直された、グループ ポリシーで別の証明書にしたなど)は、指紋が変わったという警告が出る。作り直したと分かっていれば「置き換えてつなぐ」でよい。
 
-e2e(`tests/e2e/WebTransportTests.cs`)は RDCleanPath の応答で止め、TLS はつながないので聞かない。
+e2e(`tests/e2e/RelayTests.cs`)は RDCleanPath の応答で止め、TLS はつながないので聞かない。
 
 ## ユーザー名とパスワードの保存
 
@@ -166,27 +163,26 @@ pwsh -File tools/hyperv-test/mini-mado.ps1 -Target 127.0.0.1 -TargetPort 13389  
 画面、入力、クリップボードはブラウザで試す(xrdp の証明書は自己署名なので、指紋を確かめて「信頼してつなぐ」)。
 xrdp は LICENSE_REQUEST を返すので、クライアントは `dummyLicense` で応答する。Windows は「ライセンス不要」を返す。
 
-### WebTransport(mado から xrdp まで)
+### 中継(mado から xrdp まで)
 
-`tests/e2e/WebTransportTests.cs`(`MADO_E2E=wt` のときだけ動く)。Linux のコンテナで mado(`tools/wt-e2e/run.sh`、自前の CA の証明書)と xrdp を動かし、もう 1 つのコンテナ(`tools/wt-e2e/e2e.sh`)の headless の Chromium から `/wt` を開く。
-RDCleanPath の応答(x224 と証明書)、mado が配る `/rdp/connect.js` の `openTransport` が WebTransport を選ぶことと、開かなければ WebSocket に移ること、使ったトークン・でたらめなトークン・CONNECT と違うトークン(401)・`/wt` 以外のパス・ほかの origin を断ること、放っておいた口が 10 秒で閉じること(要求を送り切らなければ 408)を見る。
-エージェント(`tools/wt-e2e/agent.sh`)も動かし、エージェントの先へ `/ws`・`/wt` から mado の中継で xrdp まで通ることと、エージェントのいない先が断られることも見る。
+`tests/e2e/RelayTests.cs`(`MADO_E2E=relay` のときだけ動く)。Linux のコンテナで mado(`tools/relay-e2e/run.sh`、自前の CA の証明書)と xrdp を動かし、もう 1 つのコンテナ(`tools/relay-e2e/e2e.sh`)の headless の Chromium からつなぐ。
+`/ws` で RDCleanPath の応答(x224 と証明書)まで通ることと、使ったトークンとほかの origin を断ることを見る。
+エージェント(`tools/relay-e2e/agent.sh`)も動かし、エージェントの先へ mado の中継で xrdp まで通ることと、エージェントのいない先が断られることも見る。
 WebRTC(`AgentRtc`)は、DataChannel が開いて xrdp と MCS まで両方向に流れることと、`/api/rtc` の offer と answer から候補を消して開かなくしたときに mado の中継に移ることを見る。
 エージェントの libdatachannel は `agent.sh` がソースから作る(初回は数分。`obj/vendor/libdatachannel/` に残す)。
 
 ```powershell
 wslc build -t mado-xrdp-gfx tools/xrdp-gfx
-wslc build -t mado-wt-e2e tools/wt-e2e
-wslc network create --subnet 10.231.32.0/24 wtnet   # 住所は必ず指定する(下の注意)
-wslc run -d --rm --name xrdp --network wtnet --network-alias xrdp mado-xrdp-gfx
-wslc run -d --rm --name mado-e2e --network wtnet --network-alias mado.test -v "${PWD}:/src" -w /src mado-wt-e2e sh tools/wt-e2e/run.sh
+wslc network create --subnet 10.231.32.0/24 madonet   # 住所は必ず指定する(下の注意)
+wslc run -d --rm --name xrdp --network madonet --network-alias xrdp mado-xrdp-gfx
+wslc run -d --rm --name mado-e2e --network madonet --network-alias mado.test -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/relay-e2e/run.sh
 # mado が待ち受けてから(wslc logs mado-e2e)
-wslc run -d --rm --name mado-agent --network wtnet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/agent.sh
+wslc run -d --rm --name mado-agent --network madonet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/relay-e2e/agent.sh
 # mado のログに agent open: xrdp-agent が出てから(初回は libdatachannel を作るので数分)
-wslc run --rm --network wtnet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/wt-e2e/e2e.sh
+wslc run --rm --network madonet -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0 sh tools/relay-e2e/e2e.sh
 ```
 
-**網の住所は必ず指定する。** 指定しないと wslc は 192.168.0.0/20 から順に取り、手元の LAN(192.168.0.1 のルーターなど)と重なる。重なると Windows の名前解決とルーターへの道が壊れ、e2e を終えても網を消すまで直らない。試験が終わったら `wslc network rm wtnet` で消す
+**網の住所は必ず指定する。** 指定しないと wslc は 192.168.0.0/20 から順に取り、手元の LAN(192.168.0.1 のルーターなど)と重なる。重なると Windows の名前解決とルーターへの道が壊れ、e2e を終えても網を消すまで直らない。試験が終わったら `wslc network rm madonet` で消す
 
 ### Windows(Hyper-V)
 

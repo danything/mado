@@ -4,19 +4,17 @@ mado が外から取って使っているものと、ほかの候補を並べる
 
 ## 一覧
 
-| もの                                         | 使うところ                       | 比べた表                                   |
-| -------------------------------------------- | -------------------------------- | ------------------------------------------ |
-| RazorSlices                                  | 画面の HTML                      | [下](#画面の-htmlrazorslices)              |
-| htmx                                         | ページの移動                     | [下](#ページの移動htmx)                    |
-| Blades CSS                                   | 画面の土台の CSS                 | [下](#土台の-cssblades)                    |
-| xterm.js                                     | SOL の端末                       | [amt.md](amt.md#端末xtermjsを選んだ理由)   |
-| msquic                                       | WebTransport(Windows)            | [下](#quicmsquic)                          |
-| libdatachannel                               | エージェントの WebRTC            | [agent.md](agent.md#エージェントの-webrtc) |
-| WiX                                          | MSI を作る                       | [下](#インストーラーwix)                   |
-| Bun                                          | 型・束ね・lint・整形(ビルドだけ) | [下](#画面のビルドの道具bun)               |
-| MSTest                                       | 試験                             | [下](#試験の枠mstest)                      |
-| Playwright for .NET                          | 画面の試験と e2e                 | [下](#ブラウザの試験playwright)            |
-| Microsoft.Extensions.Hosting.WindowsServices | Windows のサービスとして動かす   | なし(.NET の公式の部品)                    |
+| もの                                         | 使うところ                                    | 比べた表                                   |
+| -------------------------------------------- | --------------------------------------------- | ------------------------------------------ |
+| RazorSlices                                  | 画面の HTML                                   | [下](#画面の-htmlrazorslices)              |
+| htmx                                         | ページの移動                                  | [下](#ページの移動htmx)                    |
+| Blades CSS                                   | 画面の土台の CSS                              | [下](#土台の-cssblades)                    |
+| xterm.js                                     | SOL の端末                                    | [amt.md](amt.md#端末xtermjsを選んだ理由)   |
+| libdatachannel                               | エージェントの WebRTC                         | [agent.md](agent.md#エージェントの-webrtc) |
+| Bun                                          | 型・束ね・lint・整形(ビルドだけ)              | [下](#画面のビルドの道具bun)               |
+| MSTest                                       | 試験                                          | [下](#試験の枠mstest)                      |
+| Playwright for .NET                          | 画面の試験と e2e                              | [下](#ブラウザの試験playwright)            |
+| Microsoft.Extensions.Hosting.WindowsServices | エージェントを Windows のサービスとして動かす | なし(.NET の公式の部品)                    |
 
 外のものを使わず、自分で書くか .NET の標準で済ませたもの:
 
@@ -24,7 +22,7 @@ mado が外から取って使っているものと、ほかの候補を並べる
 | ------------------------------- | ----------------------------------------------------------- |
 | Talos API(gRPC・protobuf・mTLS) | [#158](https://github.com/danything/mado/pull/158) の本文   |
 | AMT の ME への道                | [amt-local.md](amt-local.md#me-への道の比べlinux2026-12-20) |
-| ping と Wake-on-LAN             | [ping-wol.md](ping-wol.md#使うものの比べ)                   |
+| m=>m                            |
 
 ## この下の表について
 
@@ -70,41 +68,20 @@ mado が外から取って使っているものと、ほかの候補を並べる
 | [MVP.css](https://github.com/andybrewer/mvp)         | 5.1k  | 1.18(2026-09-14)   | MIT        | 3KB        | 同じ。紹介のページ向け                                                    |
 | [Water.css](https://github.com/kognise/water.css)    | 8.7k  | 2.1.1              | MIT        | 4KB        | 2024-02 から更新が無い                                                    |
 
-## QUIC(msquic)
+## エージェントのインストーラー(自作)
 
-条件は、Windows の証明書の仕組み(SChannel)で動くこと、C# から呼べること、WebTransport を載せられること。HTTP/3 と WebTransport は自分で書いた(`server/Quic/`)。
+条件は、サービス(落ちたら起こし直す)と、鍵を置くフォルダの権限を入れられ、失敗したら前のものに戻ること。v0.25 までは WiX の MSI だった。Windows で動かす mado をやめて、残るのがエージェントだけになったので替えた(2027-01-01)。
 
-| 候補                                                     | 星                | 最新                      | ライセンス | 結論                                                                                                                                                  |
-| -------------------------------------------------------- | ----------------- | ------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[msquic](https://github.com/microsoft/msquic) を直接** | 4.8k              | 2.6.5(2026-12-08)         | MIT        | 使う。SChannel 版の DLL が公式の NuGet にある。輻輳制御(BBR)も選べる                                                                                  |
-| Kestrel の WebTransport                                  | 38.6k(aspnetcore) | .NET に付く               | MIT        | 自分で書く量は一番少ないが、まだ試験の機能。終わった stream を放さない不具合([#70395](https://github.com/dotnet/aspnetcore/issues/70395))も開いたまま |
-| [quiche](https://github.com/cloudflare/quiche)           | 12.9k             | 0.30.2(2026-12-18)        | BSD-2      | C の API はあるが、Windows の DLL は自分で作る。TLS は BoringSSL で、SChannel は使えない                                                              |
-| [quinn](https://github.com/quinn-rs/quinn)               | 5.4k              | proto 0.11.19(2026-09-30) | Apache-2.0 | Rust。C の API が無い                                                                                                                                 |
-| [ngtcp2](https://github.com/ngtcp2/ngtcp2)               | 1.6k              | 1.27.1(2026-12-27)        | MIT        | C。UDP の送り受けと TLS を自分でつなぐ                                                                                                                |
-| [lsquic](https://github.com/litespeedtech/lsquic)        | 1.9k              | 4.14.0(2026-12-27)        | MIT        | C。BoringSSL ごと自分で作る                                                                                                                           |
-
-**見直すとき**: Kestrel の WebTransport が正式な機能になったら。自分で書いた HTTP/3 を消せる。
-
-## インストーラー(WiX)
-
-条件は、サービス(落ちたら起こし直す)・ファイアウォール・秘密を置くフォルダの権限を一度に入れられ、失敗したら元に戻ること。自動更新(`server/Updater.cs`)は MSI の入れ替えに任せている。
-
-| 候補                                                      | 星           | 最新                | ライセンス       | かかるお金                        | 結論                                                                                                            |
-| --------------------------------------------------------- | ------------ | ------------------- | ---------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **[WiX](https://github.com/wixtoolset/wix) v5**           | 1.2k         | 5.0.2(2024-10-05)   | MS-RL            | 0                                 | 使う。今ので足りている。公表されている脆弱性は v5 の正式版には当たらない                                        |
-| WiX v7                                                    | 1.2k         | 7.0.1(2026-10-26)   | MS-RL            | 0、または月 10 ドル(下)           | 上げるだけなら一番手間が少ない見込み(まだ試していない)                                                          |
-| [msitools](https://gitlab.gnome.org/GNOME/msitools)(wixl) | 0.1k(ミラー) | 0.107(2026-12-30)   | LGPL・GPL        | 0                                 | Linux で作れる。試した結果は下                                                                                  |
-| [WixSharp](https://github.com/oleg-shilo/wixsharp)        | 1.3k         | 2.15.1(2026-12-21)  | MIT              | 中の WiX と同じ                   | C# で書けるが、中で WiX を使う                                                                                  |
-| [Velopack](https://github.com/velopack/velopack)          | 2.6k         | 1.2.161(2026-09-29) | MIT              | 0                                 | 自前でビルドした WiX v7 で MSI も作れる。人が開くアプリ向けで、ファイアウォールや権限を書くところが見当たらない |
-| [Inno Setup](https://github.com/jrsoftware/issrc)         | 5.8k         | 7.1.1(2026-10-28)   | 独自(BSD に近い) | 0(仕事で使うなら購入のお願いあり) | できるのは exe。サービスなどは外のコマンドを呼んで書き、戻すところも自分で書く                                  |
-| [NSIS](https://github.com/NSIS-Dev/nsis)                  | 0.9k         | 3.13(2026-09-27)    | zlib/libpng など | 0                                 | 同じ                                                                                                            |
-| [MSIX](https://github.com/microsoft/msix-packaging)       | 1.1k         | OS に付く           | MIT              | コード署名の証明書                | 署名が必ず要る。mado の MSI は今、証明書では署名していない                                                      |
-| 自分で書く(`mado.exe install`)                            | —            | —                   | AGPL             | 0                                 | 外の道具が要らなくなる。途中で失敗したときに戻すところと、「インストールされているアプリ」への登録を自分で持つ  |
-
-- **WiX の維持費**([条件](https://github.com/wixtoolset/wix/blob/main/OSMFEULA.txt)): 収入につながる使い方で、年の売上が 1 万ドル以上のときだけ要る。見るのは製品ではなく組織の売上。20 人より少なければ月 10 ドル。配られているバイナリだけが対象で、ソースから作れば要らない。v7 は払わなくてよい人も同意の印(`-acceptEula wix7`)が要る
-- **wixl で試したこと**(2027-01-01、v0.25.1 の `mado.msi` と比べた): v5 の書き方のままでは通らず、v3 の書き方に直すと作れた。ファイル・サービス・自動起動・入れ替えの情報は同じ。ファイアウォールと起こし直しの設定は、専用の DLL の代わりに `netsh` と `sc` を呼ぶ形になる。フォルダの権限(`PermissionEx`)には対応していないので、付属の `msibuild` であとから表を足した。Windows に入れて動かすところまでは試していない。サービスとファイアウォールの対応は 0.107 からで、Debian と Ubuntu のパッケージはまだ 0.106
-
-**見直すとき**: v5 に脆弱性が出たとき、新しい Windows で動かなくなったとき、Windows で動かす mado をやめるとき(残るのがエージェントだけなら、自分で書くほうが小さく済む)。
+| 候補                                                      | 星           | 最新                | ライセンス       | 結論                                                                                                                                                       |
+| --------------------------------------------------------- | ------------ | ------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **自作(`mado-agent install`)**                            | —            | —                   | AGPL             | 使う。入れるのは exe と DLL とサービス 1 つなので小さく済む(`agent/Installer.cs`)。設定と鍵もこの 1 回で作れる。「インストールされているアプリ」には出ない |
+| [WiX](https://github.com/wixtoolset/wix) v5               | 1.2k         | 5.0.2(2024-10-05)   | MS-RL            | 2024 年から更新が無い。設定と鍵は別に作ることになる                                                                                                        |
+| WiX v7                                                    | 1.2k         | 7.0.1(2026-10-26)   | MS-RL            | 売上が年 1 万ドル以上の組織は[維持費](https://github.com/wixtoolset/wix/blob/main/OSMFEULA.txt)が要る。要らない人も同意の印が要る                          |
+| [msitools](https://gitlab.gnome.org/GNOME/msitools)(wixl) | 0.1k(ミラー) | 0.107(2026-12-30)   | LGPL・GPL        | Linux で MSI を作れるが、フォルダの権限に対応していない                                                                                                    |
+| [Velopack](https://github.com/velopack/velopack)          | 2.6k         | 1.2.161(2026-09-29) | MIT              | 人が開くアプリ向け。サービスや権限を書くところが見当たらない                                                                                               |
+| [Inno Setup](https://github.com/jrsoftware/issrc)         | 5.8k         | 7.1.1(2026-10-28)   | 独自(BSD に近い) | サービスは外のコマンドを呼んで入れ、戻すところも自分で書く。それなら exe の中に書くのと変わらない                                                          |
+| [NSIS](https://github.com/NSIS-Dev/nsis)                  | 0.9k         | 3.13(2026-09-27)    | zlib/libpng など | 同じ                                                                                                                                                       |
+| [MSIX](https://github.com/microsoft/msix-packaging)       | 1.1k         | OS に付く           | MIT              | コード署名の証明書が必ず要る                                                                                                                               |
 
 ## 画面のビルドの道具(Bun)
 
@@ -112,7 +89,7 @@ mado が外から取って使っているものと、ほかの候補を並べる
 
 | 候補                                                                                      | 星           | 最新                  | ライセンス | 結論                                                                                              |
 | ----------------------------------------------------------------------------------------- | ------------ | --------------------- | ---------- | ------------------------------------------------------------------------------------------------- |
-| **[Bun](https://github.com/oven-sh/bun)**                                                 | 97.8k        | 1.5.0(2026-12-18)     | MIT        | 使う。4 つとも 1 つで済み、設定は `bunfig.toml` の 1 行だけ                                       |
+| **[Bun](https://github.com/oven-sh/bun)**                                                 | 97.8k        | 1.5.0(2026-12-18)     | MIT        | 使う。4 つとも 1 つで済み、設定ファイルは要らない                                                 |
 | [Deno](https://github.com/denoland/deno)                                                  | 109.2k       | 2.9.10(2026-12-22)    | MIT        | これも 4 つを持つ。ただ[束ねる機能は試験中](https://docs.deno.com/runtime/reference/cli/bundle/)  |
 | tsc + oxlint + oxfmt                                                                      | —            | —                     | —          | 前に使っていた形([#154](https://github.com/danything/mado/pull/154))。道具が 3 つで、束ねられない |
 | [esbuild](https://github.com/evanw/esbuild)                                               | 40.4k        | 0.28.2(2026-08-08)    | MIT        | 束ねるだけ。型・lint・整形は別に要る                                                              |

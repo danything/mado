@@ -30,8 +30,7 @@ internal sealed record Target(string Name, string Host, int Port, TargetKind Kin
 }
 
 /// <summary>
-/// JSON の設定ファイル。`--config &lt;path&gt;` で場所を指定する。指定が無ければ %ProgramData%\mado\mado.json を読む。
-/// MSI で入れるとここに置かれ、サービスもここを読む。書き方は bun 版の v0.2 / v0.3 と同じ。
+/// JSON の設定ファイル。`--config &lt;path&gt;` で場所を指定する。指定が無ければ /etc/mado/mado.json を読む。
 /// </summary>
 internal sealed record Config(
     string File,
@@ -42,9 +41,6 @@ internal sealed record Config(
     Config.AcmeOptions Acme,
     Config.OidcOptions Oidc,
     IReadOnlyList<Target> Targets,
-    int StatusPort,
-    Config.UpdateOptions Update,
-    int WebTransportPort = 0,
     IReadOnlyList<string>? Warnings = null,
     IReadOnlyList<string>? Stun = null,
     string Machine = "")
@@ -55,14 +51,11 @@ internal sealed record Config(
     /// <summary>エージェントの先の WebRTC で、ブラウザとエージェントの両方に渡す STUN(docs/agent.md)。設定に stun が無いときの値</summary>
     public const string DefaultStun = "stun:stun.cloudflare.com:3478";
 
-    /// <summary>自動更新。CheckHours ごとに GitHub のリリースを見る。中身は Updater.cs</summary>
-    public sealed record UpdateOptions(bool Enabled, int CheckHours, string Repo);
     public sealed record ListenOptions(int Https, int Http, string Hostname);
     public sealed record AcmeOptions(string Email, bool Staging);
     public sealed record OidcOptions(string Issuer, string ClientId, string ClientSecret, string RequiredRole);
 
-    public static string DefaultPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "mado", "mado.json");
+    public const string DefaultPath = "/etc/mado/mado.json";
 
     public static Config Load(string[] args)
     {
@@ -104,9 +97,7 @@ internal sealed record Config(
                 Need(o.ClientId, "oidc.client_id"),
                 Need(secret, "oidc.client_secret または oidc.client_secret_file"),
                 o.RequiredRole ?? ""),
-            ReadTargets(raw, file, warnings),
-            raw.Status?.Port ?? 8788,
-            new UpdateOptions(raw.Update?.Enabled ?? true, raw.Update?.CheckHours ?? 6, raw.Update?.Repo ?? "danything/mado"));
+            ReadTargets(raw, file, warnings));
         if (config.Tls == "acme" && config.Acme.Email == "") throw new ConfigException($"{file}: acme.email が要る");
         CheckAgentNames(config.Targets, file);
         foreach (var t in config.Targets)
@@ -114,7 +105,6 @@ internal sealed record Config(
                 throw new ConfigException($"{file}: {t.Name} の wake_via は、ほかの PC のエージェントの名前({via})。agent の先か、key_sha256 を書いた AMT の先の machine(docs/ping-wol.md)");
         return config with
         {
-            WebTransportPort = ReadWebTransport(raw, config, file),
             Warnings = warnings,
             Stun = ReadStun(raw, file),
             Machine = MachineOf(Environment.GetEnvironmentVariable("MADO_MACHINE")),
@@ -167,35 +157,6 @@ internal sealed record Config(
             if (host.Length == 0 || !host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')) return false;
         }
         return port is null || (int.TryParse(port, System.Globalization.NumberStyles.None, null, out var p) && p is >= 1 and <= 65535);
-    }
-
-    /// <summary>
-    /// WebTransport の UDP の port。0 は使わない。書いていなければ、tls が acme のとき https と同じ port を使う。
-    /// false か port 0 で止める。証明書が要るので、tls が off のときは使えない
-    /// </summary>
-    static int ReadWebTransport(Raw raw, Config config, string file)
-    {
-        var at = $"{file}: webtransport";
-        int port;
-        switch (raw.Webtransport)
-        {
-            case null:
-            case { ValueKind: JsonValueKind.Null }:
-                return config.Tls == "acme" ? config.Listen.Https : 0;
-            case { ValueKind: JsonValueKind.False }:
-                return 0;
-            case { ValueKind: JsonValueKind.True }:
-                port = config.Listen.Https;
-                break;
-            case { ValueKind: JsonValueKind.Object } o:
-                if (!o.TryGetProperty("port", out var p)) port = config.Listen.Https;
-                else if (!p.TryGetInt32(out port) || port is < 0 or > 65535) throw new ConfigException($"{at}.port は 0〜65535 の整数");
-                break;
-            default:
-                throw new ConfigException($"{at} は true / false か {{ \"port\": 443 }}");
-        }
-        if (port != 0 && config.Tls != "acme") throw new ConfigException($"{at} は tls が acme のときだけ使える(証明書が要る)");
-        return port;
     }
 
     static List<Target> ReadTargets(Raw raw, string file, List<string> warnings)
@@ -348,7 +309,7 @@ internal sealed record Config(
     {
         if (talosctl is not null)
             warnings.Add($"{at}.talosctl は使わなくなった(Talos API を直接読む)。消してよい(docs/talos.md)");
-        if (string.IsNullOrEmpty(talosconfig)) throw new ConfigException($"{at}.talosconfig が要る(talosconfig の場所。Windows では DPAPI で保護したもの)");
+        if (string.IsNullOrEmpty(talosconfig)) throw new ConfigException($"{at}.talosconfig が要る(talosconfig の場所)");
         if (string.IsNullOrEmpty(node)) throw new ConfigException($"{at}.node が要る");
         if (!TalosOptions.IsHost(node)) throw new ConfigException($"{at}.node はアドレスかホスト名 ({node})");
         List<string> endpoints = endpointList is null ? [node] : [.. endpointList];
@@ -365,7 +326,7 @@ internal sealed record Config(
         return hex.Length == 64 && hex.All(Uri.IsHexDigit) ? hex : null;
     }
 
-    /// <summary>名前で RDP のつなぐ先を探す。エージェントの先も RDP の中継(/ws・/wt)を通る。ほかの種類や無い名前は null</summary>
+    /// <summary>名前で RDP のつなぐ先を探す。エージェントの先も RDP の中継(/ws)を通る。ほかの種類や無い名前は null</summary>
     public Target? Rdp(string? name) => Targets.FirstOrDefault(t => t.Name == name && t.Kind is TargetKind.Rdp or TargetKind.Agent);
 
     /// <summary>名前でエージェントの先を探す</summary>
@@ -428,14 +389,9 @@ internal sealed record Config(
         public RawAcme? Acme { get; set; }
         public RawOidc? Oidc { get; set; }
         public List<RawTarget>? Targets { get; set; }
-        public RawStatus? Status { get; set; }
-        public RawUpdate? Update { get; set; }
-        /// <summary>true / false か { "port": 443 }</summary>
-        public JsonElement? Webtransport { get; set; }
         /// <summary>"stun:host:port" か、その配列</summary>
         public JsonElement? Stun { get; set; }
     }
-    internal sealed class RawUpdate { public bool? Enabled { get; set; } public int? CheckHours { get; set; } public string? Repo { get; set; } }
     internal sealed class RawListen { public int? Https { get; set; } public int? Http { get; set; } public string? Hostname { get; set; } }
     internal sealed class RawAcme { public string? Email { get; set; } public bool? Staging { get; set; } }
     internal sealed class RawOidc
@@ -459,7 +415,7 @@ internal sealed record Config(
         public string? CertSha256 { get; set; }
         /// <summary>v0.13 の形(AMT の先の中の Talos のダッシュボード)。読むときに talos の先にする</summary>
         public RawTalos? Talos { get; set; }
-        /// <summary>talos だけ。talosconfig(Windows では DPAPI で保護したもの、ほかは平文)。相対なら設定ファイルの場所から</summary>
+        /// <summary>talos だけ。talosconfig。相対なら設定ファイルの場所から</summary>
         public string? Talosconfig { get; set; }
         /// <summary>talos だけ</summary>
         public string? Node { get; set; }
@@ -485,7 +441,6 @@ internal sealed record Config(
         /// <summary>v0.18 までの talosctl.exe の場所。今は使わず、書いてあれば知らせる</summary>
         public string? Talosctl { get; set; }
     }
-    internal sealed class RawStatus { public int? Port { get; set; } }
 }
 
 internal sealed class ConfigException(string message) : Exception(message);

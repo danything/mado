@@ -9,7 +9,7 @@ namespace Mado;
 /// エージェントの先(type が agent)への中継。docs/agent.md の「mado の中継」。
 ///
 /// 1. エージェントは /agent に WebSocket を張りっぱなしにする(RunControl)。同じ名前の 2 本目が来たら古いほうを閉じる
-/// 2. ブラウザの /ws・/wt がエージェントの先のトークンを通すと、Relay.Run が Divert を呼ぶ。
+/// 2. ブラウザの /ws がエージェントの先のトークンを通すと、Relay.Run が Divert を呼ぶ。
 ///    でたらめな id を作って /agent で送り、エージェントが /agent/relay/&lt;id&gt; を張るのを待つ(RelayWait)。
 ///    id は 1 度だけ使え、待ち終えたら消す。エージェントがいなければ 503、来なければ 504 を RDCleanPath で返す
 /// 3. 受けた RDCleanPath の要求をそのままエージェントに送り、あとは両側をつなぐ。RDP との X.224 と TLS はエージェントがする

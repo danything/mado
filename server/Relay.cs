@@ -6,22 +6,21 @@ using System.Security.Cryptography.X509Certificates;
 namespace Mado;
 
 /// <summary>
-/// ブラウザの RDP クライアントとつながった WebSocket(または WebTransport の stream)と、RDP サーバーのあいだを中継する。
+/// ブラウザの RDP クライアントとつながった WebSocket と、RDP サーバーのあいだを中継する。
 ///
 /// 1. 最初に RDCleanPath の要求を受け取る。複数のメッセージに分かれて来てもよい
 /// 2. RDP サーバーに TCP でつなぎ、要求に入っていた X.224 の接続要求を送り、接続確認を受け取る
 /// 3. 同じソケットの上で TLS を張り、サーバーの証明書の連なりを取る
 /// 4. 接続確認と証明書を RDCleanPath の応答で返す。あとはブラウザ側の口と TLS のあいだをそのまま流す
 ///
-/// ブラウザ側の口は IRelayChannel で包む。WebSocket はメッセージ、WebTransport はバイトの流れだが、
-/// RDCleanPath の要求は DER で長さが分かるので、どちらも「届いた分を溜めて、揃ったら読む」で同じに扱える。
+/// ブラウザ側の口は IRelayChannel で包む(エージェントでは DataChannel もある)。メッセージの切れ目は見ず、届いた分を溜めて、揃ったら読む。
 ///
 /// つなぐ先は、proxy_auth のトークンに入っている設定の targets のどれか。どこへでも行ける中継にはしたくないので、
 /// ブラウザが送ってくる destination は見ない。RDP との TLS は SslStream で張る。Windows では SChannel になり、
 /// RDP の自己署名証明書をそのまま受けられる。bun 版のように鍵交換を絞る必要は無い。
 ///
 /// このファイル(と RdCleanPath.cs・Der.cs)はエージェント(agent/)も使う。エージェントは mado から回された要求を受け、
-/// 自分の 127.0.0.1 の RDP へ同じことをする。Serve(QUIC の型に頼る)は server の Relay.Serve.cs に置く。
+/// 自分の 127.0.0.1 の RDP へ同じことをする。Serve は server の Relay.Serve.cs に置く。
 /// </summary>
 internal static partial class Relay
 {
@@ -228,7 +227,7 @@ internal sealed class WebSocketChannel(WebSocket ws) : IRelayChannel
         ws.State == WebSocketState.Open ? ws.CloseAsync(WebSocketCloseStatus.NormalClosure, reason, ct) : Task.CompletedTask;
 }
 
-/// <summary>バイトの流れ(WebTransport の双方向 stream)。閉じると送信側に FIN が付く</summary>
+/// <summary>バイトの流れ(RDP との TLS)</summary>
 internal sealed class StreamChannel(Stream s) : IRelayChannel
 {
     public ValueTask<int> ReceiveAsync(Memory<byte> buf, CancellationToken ct) => s.ReadAsync(buf, ct);

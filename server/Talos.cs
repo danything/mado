@@ -13,7 +13,7 @@ namespace Mado;
 
 /// <summary>
 /// Talos のダッシュボードの先の設定(mado.json の type が talos の先)。
-/// Talosconfig は talosconfig の場所(os:operator の役割のもの。設定は変えられない)。Windows では DPAPI で保護したもの、Linux では平文のファイル
+/// Talosconfig は talosconfig の場所(os:operator の役割のもの。設定は変えられない)。平文のファイル
 /// </summary>
 internal sealed partial record TalosOptions(string Talosconfig, string Node, IReadOnlyList<string> Endpoints)
 {
@@ -32,20 +32,11 @@ internal sealed class TalosException(string reason, string? detail = null) : Exc
 }
 
 /// <summary>
-/// talosconfig を開く。Windows では DPAPI で保護したもので、鍵は LocalMachine の範囲で保護してあり、
-/// ファイルの ACL(SYSTEM と Administrators だけ)で読める人を絞る。ほか(Linux のコンテナ)では平文のファイル(Kubernetes の Secret を読み取りだけで置いたもの)。
-/// どちらも mado は中身をディスクに書かない(Windows では SChannel のために、鍵だけ Windows のキーコンテナに置き、閉じるときに消す。TalosTls.cs の ManagedTls)
+/// talosconfig を開く。平文のファイル(Kubernetes の Secret を読み取りだけで置いたもの)で、mado は中身をディスクに書かない
 /// </summary>
 internal static partial class TalosSecret
 {
-    /// <summary>talosconfig の中身。Windows では DPAPI を外したもの</summary>
-    public static byte[] Read(string path)
-    {
-        if (!OperatingSystem.IsWindows()) return File.ReadAllBytes(path);
-        var blob = File.ReadAllBytes(path);
-        try { return Dpapi.Unprotect(blob); }
-        finally { CryptographicOperations.ZeroMemory(blob); }
-    }
+    public static byte[] Read(string path) => File.ReadAllBytes(path);
 
     /// <summary>
     /// 使う context(先頭の `context:`)の段 [Start, End)。段は contexts: の下だけで探し(ca や crt のような名前の context でも、ほかの項目に当たらない)、
@@ -392,9 +383,8 @@ internal static class TalosRelay
     public const int LogLines = 500;
 
     public static async Task Serve(string user, WebSocket ws, Func<string?, Target?> authorize, TalosOpener open,
-        Action<string> log, Action<int> sessions, CancellationToken ct)
+        Action<string> log, CancellationToken ct)
     {
-        sessions(+1);
         log($"talos open: {user}");
         try
         {
@@ -407,7 +397,6 @@ internal static class TalosRelay
         }
         finally
         {
-            sessions(-1);
             log($"talos close: {user}");
         }
     }

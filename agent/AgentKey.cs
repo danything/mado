@@ -4,7 +4,7 @@ namespace Mado.Agent;
 
 /// <summary>
 /// エージェントの鍵(32 バイトのでたらめ)。mado の設定には SHA-256 だけを書く(docs/agent.md の「エージェントの鍵」)。
-/// Windows では DPAPI の LocalMachine の範囲で保護して置き(talosconfig と同じ扱い)、読める人はフォルダの ACL(SYSTEM と Administrators)で絞る。
+/// Windows では DPAPI の LocalMachine の範囲で保護して置き、読める人はフォルダの ACL(SYSTEM と Administrators)で絞る。
 /// ほか(e2e の Linux)では平文のファイル(0600)
 /// </summary>
 internal static class AgentKey

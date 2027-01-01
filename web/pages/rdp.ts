@@ -1,4 +1,4 @@
-// RDP の先のページ(/rdp/<名前>)。web/rdp の RDP クライアントで、mado の /wt・/ws(RDCleanPath)を通して PC につなぐ。
+// RDP の先のページ(/rdp/<名前>)。web/rdp の RDP クライアントで、mado の /ws(RDCleanPath)を通して PC につなぐ。
 // Windows のユーザー名とパスワードはブラウザの中の CredSSP で使う。mado のサーバーには届かない(欄と保存は login.ts)。
 // つなぐと画面いっぱいの RDP の画面になり、切れたら欄に戻る。
 
@@ -122,7 +122,7 @@ export const rdpPage = (signal: AbortSignal, open = connect) => {
   const status = $<HTMLElement>("#status");
   const toolbar = $<HTMLElement>("#toolbar");
   const screen = $<HTMLElement>("#screen");
-  /** サーバーが書いた値。wt は WebTransport の URL(待ち受けているときだけ)、stun と agent はエージェントの先だけ */
+  /** サーバーが書いた値。stun と agent はエージェントの先だけ */
   const page = home.dataset;
   const version = page.version ?? "";
   const display = new Display(screen);
@@ -228,7 +228,6 @@ export const rdpPage = (signal: AbortSignal, open = connect) => {
           timer = setTimeout(() => abort.abort(), CONNECT_TIMEOUT_MS);
         },
         url: page.ws ?? "",
-        wt: page.wt || undefined,
         // エージェントの先は、先に WebRTC で直接つなぐのを試す。だめなら上の mado の中継
         rtc:
           page.agent !== undefined
@@ -238,7 +237,6 @@ export const rdpPage = (signal: AbortSignal, open = connect) => {
               }
             : undefined,
         token,
-        newToken: () => newToken(login.target, signal),
         destination: login.target,
         username: login.username,
         password: login.password,

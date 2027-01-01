@@ -1,4 +1,4 @@
-// mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Windows のサービスか、Linux のコンテナ(リバースプロキシの後ろ)で動く。
+// mado: OIDC でログインして、ブラウザから RDP する小さなゲートウェイ。Linux のコンテナで動く。
 //
 //   https://<host>/             つなぐ先の一覧。画面の HTML は Slices/(RazorSlices)が書く。つなぐ先が 1 つで mac も無ければその先へ回す
 //   https://<host>/rdp/<name>   RDP の先(ユーザー名とパスワードの欄と、つないだ画面)。/amt/<name> は AMT、/talos/<name> は Talos のダッシュボード
@@ -11,7 +11,6 @@
 //   wss://<host>/ws             RDCleanPath の中継。Relay.cs。先がエージェントなら AgentHub.cs がエージェントへ回す
 //   wss://<host>/agent          エージェントが張りっぱなしにする口。/agent/relay/<id> は中継のたびに張る口(AgentHub.cs)
 //   https://<host>/api/rtc/<name>  エージェントの先の WebRTC。POST で offer を受け、エージェントの answer を返す(AgentHub.Offer)
-//   https://<host>/wt (UDP)     同じ中継を WebTransport(HTTP/3)で。WebTransportRelay.cs と Quic/
 //   https://<host>/api/amt/<name>/wsman  Intel AMT の WS-Man(電源)の中継。Amt.cs
 //   wss://<host>/ws/amt         Intel AMT のリダイレクト(SOL)の中継。Amt.cs
 //   wss://<host>/ws/talos       Talos のダッシュボード(Talos API を読んで、画面の HTML を流す)。Talos.cs・TalosApi.cs・TalosTls.cs
@@ -19,7 +18,6 @@
 //   https://<host>/api/reach    全部の先の生死の確認。Reach.cs
 //   https://<host>/api/wake/<name>  Wake-on-LAN。mado か、設定の wake_via のエージェントが送る。WakeOnLan.cs
 //   http://<host>/.well-known/acme-challenge/*  Let's Encrypt の確認。80 番のほかの道は https へ回す
-//   http://127.0.0.1:8788/status  この PC の中からだけ見られる状態。POST /update で更新をすぐ確かめる
 
 using System.Collections.Concurrent;
 using System.Net;
@@ -27,7 +25,6 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Reflection;
 using Mado;
-using Mado.Quic;
 using Mado.Slices;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 
@@ -42,9 +39,7 @@ catch (Exception e) when (e is ConfigException or IOException or UnauthorizedAcc
     return 1;
 }
 
-var logDir = Path.Combine(Path.GetDirectoryName(config.File)!, "logs");
-// ファイルにも書くのは Windows だけ(サービスの標準出力はどこにも出ない)。Linux(コンテナ)は標準出力だけ
-var log = new FileLog(OperatingSystem.IsWindows() ? Path.Combine(logDir, "mado.log") : null);
+var log = new FileLog(null);
 var version = "v" + (typeof(Config).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
     .Split('+')[0] ?? "0.0.0");
 log.Write($"mado {version}: {config.File} を読んだ({config.Host}、機械 {config.Machine}、つなぐ先 {string.Join(' ', config.Targets.Select(t => t.Kind == TargetKind.Agent ? $"{t.Name}=agent" : $"{t.Name}={t.Type}:{t.Host}:{t.Port}{(t.Machine is null ? "" : $"@{t.Machine}")}"))})");
@@ -79,26 +74,17 @@ const int RelayTokenSeconds = 60;
 var challenges = new ConcurrentDictionary<string, string>();
 var acme = new Acme(config.Host, config.Acme.Email, config.Acme.Staging, config.DataDir, challenges, http, log.Write);
 SslStreamCertificateContext? current = null;
-int? certDaysLeft = null;
-var sessions = 0;
-void CountSession(int d) => Interlocked.Add(ref sessions, d);
-var startedAt = DateTimeOffset.UtcNow.ToString("o");
-var updater = new Updater(config.Update.Repo, version, config.DataDir, logDir, http, log.Write);
-// 自分で版を上げるのはサービスとして動いているときだけ。手元の dotnet run には入れる MSI が無い
-var canUpdate = config.Update.Enabled && OperatingSystem.IsWindows()
-    && Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
 
 var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
 {
     Args = args,
     ContentRootPath = AppContext.BaseDirectory,
 });
-builder.Host.UseWindowsService(o => o.ServiceName = "mado");
 builder.Logging.ClearProviders();
 // 画面(Slices/)の日本語を &#x…; にしない
 builder.Services.AddSingleton(Markup.Encoder);
 Compression.Add(builder.Services);
-// 待ち受けるアドレス。null は全部。WebTransport も同じ
+// 待ち受けるアドレス。null は全部
 var listenIp = config.Listen.Hostname is "::" or "0.0.0.0" or "" ? null : IPAddress.Parse(config.Listen.Hostname);
 builder.WebHost.ConfigureKestrel(k =>
 {
@@ -119,7 +105,6 @@ builder.WebHost.ConfigureKestrel(k =>
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
             }),
         }));
-    if (config.StatusPort != 0) k.Listen(IPAddress.Loopback, config.StatusPort);
 });
 
 var app = builder.Build();
@@ -132,7 +117,7 @@ CookieOptions Cookie(int maxAge) => new()
 {
     HttpOnly = true, Secure = secure, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = TimeSpan.FromSeconds(maxAge),
 };
-// RDP の中継(/ws、/wt)は RDP とエージェントの先だけ、AMT の中継は AMT の先だけ、/ws/talos は Talos の先だけにつなぐ
+// RDP の中継(/ws)は RDP とエージェントの先だけ、AMT の中継は AMT の先だけ、/ws/talos は Talos の先だけにつなぐ
 Target? RdpOf(string? name) => config.Rdp(name);
 // エージェントの先は、中継をエージェントへ回す。WebRTC の offer もエージェントへ回す(STUN は両側に同じものを渡す)
 var agents = new AgentHub(config.AgentIdentity, log.Write);
@@ -143,7 +128,7 @@ AmtRoute RouteOf(Target amt) => config.RouteOf(amt, agents.HasAmt);
 app.Lifetime.ApplicationStopping.Register(wsman.Dispose);
 
 // 画面に出すつなぐ先。Talos のダッシュボードの先には、talosconfig の期限も付ける。
-// エージェントの先は画面からは RDP の先と同じ(同じ /ws・/wt を使い、エージェントへ回すのは mado)。agent の印があれば先に WebRTC を試す
+// エージェントの先は画面からは RDP の先と同じ(同じ /ws を使い、エージェントへ回すのは mado)。agent の印があれば先に WebRTC を試す
 TargetInfo TargetInfoOf(Target t) => new(t.Name, t.Kind == TargetKind.Agent ? "rdp" : t.Type,
     t.Talos is null ? null : new TalosInfo(TalosSecret.NotAfterOf(t.Talos.Talosconfig)?.ToString("yyyy-MM-ddTHH:mm:ssZ")),
     t.Kind == TargetKind.Agent ? true : null);
@@ -151,45 +136,10 @@ TargetInfo TargetInfoOf(Target t) => new(t.Name, t.Kind == TargetKind.Agent ? "r
 // 中継の使い捨てのトークン。使い回しを弾く
 var tokens = new RelayTokens(signer, RelayTokenSeconds);
 
-// WebTransport。UDP で、証明書が取れたら待ち受けを始める。msquic が無ければ WebSocket だけで動く
-WebTransportServer? wt = null;
-if (config.WebTransportPort != 0)
-{
-    // CONNECT でトークンを使う。Cookie が無いので sub は見ない(WebTransportRelay.cs)
-    var handler = new WebTransportRelay(origin, token =>
-        tokens.Consume(token, null) is { } t && RdpOf(t.Target) is { } target ? (target, t.Name ?? t.Sub) : null,
-        log.Write, CountSession, app.Lifetime.ApplicationStopping, agents.Divert);
-    wt = WebTransportServer.TryCreate(handler, listenIp, (ushort)config.WebTransportPort, log.Write);
-    app.Lifetime.ApplicationStopping.Register(() => wt?.Dispose());
-}
-var wtUrl = $"https://{config.Host}{(config.WebTransportPort == 443 ? "" : $":{config.WebTransportPort}")}{WebTransportRelay.Path}";
-
-// 来たポートで分ける。80 番は ACME と https への転送、状態のポートは状態だけ、それ以外は本体
+// 来たポートで分ける。80 番は ACME と https への転送、それ以外は本体
 app.Use(async (ctx, next) =>
 {
     var port = ctx.Connection.LocalPort;
-    if (config.StatusPort != 0 && port == config.StatusPort)
-    {
-        // Host を確かめる。DNS リバインディングで、よその名前のまま 127.0.0.1 に来るのを弾く
-        var host = ctx.Request.Host.Value;
-        if (host != $"127.0.0.1:{port}" && host != $"localhost:{port}") { await Text(403, "host が違います").ExecuteAsync(ctx); return; }
-        if (ctx.Request.Path == "/status" && HttpMethods.IsGet(ctx.Request.Method))
-        {
-            await Results.Json(new Status(version, origin, startedAt, sessions, certDaysLeft, updater.State), ApiJson.Default.Status).ExecuteAsync(ctx);
-            return;
-        }
-        // タスクトレイから呼ぶ。新しい版をすぐ確かめて、あれば入れる。
-        // `x-mado: 1` のヘッダーを求める。このヘッダーを付けると CORS の事前確認が要り、それには答えないので、ほかのサイトのページからは呼べない
-        if (ctx.Request.Path == "/update" && HttpMethods.IsPost(ctx.Request.Method))
-        {
-            if (ctx.Request.Headers["x-mado"] != "1") { await Text(403, "x-mado: 1 が必要です").ExecuteAsync(ctx); return; }
-            var started = canUpdate && (await updater.Check()).Available && await updater.Apply(() => sessions == 0);
-            await Results.Json(new UpdateResult(started, updater.State), ApiJson.Default.UpdateResult).ExecuteAsync(ctx);
-            return;
-        }
-        await Text(404, "not found").ExecuteAsync(ctx);
-        return;
-    }
     if (useAcme && port == config.Listen.Http)
     {
         var path = ctx.Request.Path.Value ?? "/";
@@ -248,13 +198,12 @@ app.MapGet("/logout", (HttpContext ctx) =>
 });
 
 var wsUrl = (origin.StartsWith("https") ? "wss" : "ws") + origin[(origin.IndexOf(':'))..] + "/ws";
-string? WtUrl() => wt is { IsListening: true } ? wtUrl : null;
 string[]? StunOf() => config.Targets.Any(t => t.Kind == TargetKind.Agent) ? stun : null;
 app.MapGet("/api/session", (HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
     if (SessionOf(ctx) is not { } s) return NeedLogin();
-    return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], wsUrl, WtUrl(), StunOf()), ApiJson.Default.SessionInfo);
+    return Results.Json(new SessionInfo(s.Name, version, [.. config.Targets.Select(TargetInfoOf)], wsUrl, StunOf()), ApiJson.Default.SessionInfo);
 });
 
 // 中からの道の失敗は、HttpClient の包みの中の理由(エージェントが閉じた理由など)を出す
@@ -282,7 +231,7 @@ IResult HomeOf(User u, Target? t) => Mado.Slices.Home.Create(new HomePage(u.Name
         TargetKind.Talos => "Talos・ダッシュボード",
         _ => "RDP",
     }, x == t, x.Mac is not null))],
-    t is null ? null : t.Kind == TargetKind.Amt ? "amt" : "rdp", t?.Name, t?.Kind == TargetKind.Agent, wsUrl, WtUrl(),
+    t is null ? null : t.Kind == TargetKind.Amt ? "amt" : "rdp", t?.Name, t?.Kind == TargetKind.Agent, wsUrl,
     StunOf() is { } s ? string.Join(' ', s) : null,
     // 保存を残してよい先(一覧に無くなった先の保存は画面が消す)
     System.Text.Json.JsonSerializer.Serialize(config.Targets.Where(x => x.Kind != TargetKind.Talos)
@@ -298,7 +247,7 @@ app.MapGet("/talos/{name}", (HttpContext ctx, string name) => Page(ctx, _ => con
     : NoTarget()));
 
 // エージェントの先の WebRTC(docs/agent.md の「流れ」)。ブラウザの offer をエージェントへ回し、answer を返す。
-// 返すのは SDP だけで、RDP のバイトは DataChannel を通る(mado は通らない)。だめならブラウザは /wt・/ws の中継に移る
+// 返すのは SDP だけで、RDP のバイトは DataChannel を通る(mado は通らない)。だめならブラウザは /ws の中継に移る
 const int MaxRtcBody = AgentProtocol.MaxMessage / 2;
 app.MapPost("/api/rtc/{name}", async (HttpContext ctx, string name) =>
 {
@@ -335,7 +284,7 @@ app.MapGet("/api/token", (HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
     if (SessionOf(ctx) is not { } s) return NeedLogin();
-    // どの種類の先でも出す。使う側(/ws、/wt は RDP、/ws/amt と WS-Man は AMT、/ws/talos は Talos)が種類を確かめる
+    // どの種類の先でも出す。使う側(/ws は RDP、/ws/amt と WS-Man は AMT、/ws/talos は Talos)が種類を確かめる
     if (config.Targets.FirstOrDefault(t => t.Name == ctx.Request.Query["target"]) is not { } target) return Text(404, "その接続先はありません");
     var token = tokens.Issue(new RelayToken(s.Sub, target.Name, Oidc.RandomToken(16), s.Name));
     return Results.Json(new TokenInfo(token), ApiJson.Default.TokenInfo);
@@ -348,8 +297,8 @@ app.Map("/ws", async (HttpContext ctx) =>
     if (SessionOf(ctx) is not { } user) { await Text(401, "ログインしていません").ExecuteAsync(ctx); return; }
     if (!ctx.WebSockets.IsWebSocketRequest) { await Text(400, "WebSocket で接続してください").ExecuteAsync(ctx); return; }
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-    await Relay.Serve("ws", user.Name, new WebSocketChannel(ws), auth => tokens.Consume(auth, user.Sub) is { } t ? RdpOf(t.Target) : null,
-        log.Write, CountSession, ctx.RequestAborted, agents.Divert);
+    await Relay.Serve(user.Name, new WebSocketChannel(ws), auth => tokens.Consume(auth, user.Sub) is { } t ? RdpOf(t.Target) : null,
+        log.Write, ctx.RequestAborted, agents.Divert);
 });
 
 // エージェント。ブラウザではないので Origin と Cookie は見ず、名前と鍵で確かめる(AgentHub.Authenticate)。
@@ -445,7 +394,7 @@ app.Map(AmtRelay.Path, async (HttpContext ctx) =>
     // リダイレクトは外からの道だけ(ME は 16994 / 16995 を中に出さない。docs/amt-local.md)
     await AmtRelay.Serve(user.Name, new WebSocketChannel(ws),
         auth => tokens.Consume(auth, user.Sub) is { } t && config.Amt(t.Target) is { } a && RouteOf(a) == AmtRoute.Outside ? a : null,
-        log.Write, CountSession, ctx.RequestAborted);
+        log.Write, ctx.RequestAborted);
 });
 
 // Talos のダッシュボード。最初のテキストのメッセージが /api/token のトークン。
@@ -459,7 +408,7 @@ app.Map(TalosRelay.Path, async (HttpContext ctx) =>
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
     await TalosRelay.Serve(user.Name, ws, auth => tokens.Consume(auth, user.Sub) is { } t ? config.Talos(t.Target) : null,
         openTalos,
-        log.Write, CountSession, ctx.RequestAborted);
+        log.Write, ctx.RequestAborted);
 });
 
 // Talos の電源の操作(Talos API の Shutdown / Reboot)。WS-Man と同じく Origin とログインを確かめ、talos の先だけ。
@@ -549,13 +498,10 @@ if (useAcme)
         try
         {
             var (key, cert, renewed) = await acme.Ensure();
-            certDaysLeft = (int)Acme.DaysLeft(cert);
             if (current is null || renewed)
             {
                 current = Acme.Context(key, cert);
-                // WebTransport も同じ証明書。差し替えは次の接続から
-                wt?.SetCertificate(key, cert);
-                log.Write($"https で待ち受け: {origin}(証明書の残り {certDaysLeft} 日)");
+                log.Write($"https で待ち受け: {origin}(証明書の残り {(int)Acme.DaysLeft(cert)} 日)");
             }
         }
         catch (Exception e)
@@ -581,35 +527,6 @@ app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
     try { await oidc.Prefetch(); }
     catch (Exception e) { log.Write($"OIDC の設定を先に読めなかった(ログインのときにまた読む): {e.Message}"); }
 }));
-
-if (canUpdate)
-{
-    updater.Cleanup();
-    // 起動直後は避けて、5 分後に 1 回確かめる。あとは check_hours ごと。
-    // 誰かがつないでいて入れられなかったときは 10 分ごとに試し直す
-    async Task TryUpdate()
-    {
-        if ((await updater.Check()).Available) await updater.Apply(() => sessions == 0);
-    }
-    app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromMinutes(5), app.Lifetime.ApplicationStopping);
-            await TryUpdate();
-            var last = DateTimeOffset.UtcNow;
-            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
-            while (await timer.WaitForNextTickAsync(app.Lifetime.ApplicationStopping))
-            {
-                var due = DateTimeOffset.UtcNow - last >= TimeSpan.FromHours(config.Update.CheckHours);
-                if (!due && !updater.State.Available) continue;
-                if (due) last = DateTimeOffset.UtcNow;
-                await TryUpdate();
-            }
-        }
-        catch (OperationCanceledException) { }
-    }));
-}
 
 await app.RunAsync();
 return 0;
